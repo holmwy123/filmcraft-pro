@@ -108,8 +108,9 @@ SUBCOMMANDS
                                 Is Closed decides (--when-closed overrides it): open it, work without
                                 a window, or report an error. `mcp --bridge` is deprecated
   auto-projects <root> [--clips-folder \"Video Clips\"] [--watch] [--interval 10]
-                                FilmCraft Pro: for each <root>/<channel>/<clips folder>/<video>
-                                folder, make <video>.psd (1920x1080, 300 ppi) and, once it holds
+                                FilmCraft Pro: for each new <root>/<channel>/<clips folder>/
+                                <Long Form or Shorts>/<video> folder (not Finished ones, and not
+                                those there at the first run), make <video>.psd (1920x1080, 300 ppi) and, once it holds
                                 footage that has stopped copying, <video>.fcproj with its media
                                 imported and a sequence matching the first video. --watch keeps
                                 checking every --interval seconds; never overwrites anything

@@ -1,7 +1,12 @@
 //! `filmcraft-cli auto-projects` (FilmCraft Pro): set up every new video folder by itself.
 //!
-//! Under `<root>/<channel>/<clips folder>/` (by default `Video Clips`), each subfolder is one
-//! video. For each video folder it makes, named after the folder and saved inside it:
+//! Under `<root>/<channel>/<clips folder>/` (by default `Video Clips`), the section folders whose
+//! names contain "Long Form" or "Shorts" (`1) Long Form`, `2) Shorts`) hold one folder per video.
+//! Other sections (`3) Video Frames`) and, inside a section, folders whose names contain
+//! "Finished" (`1) Finished Long Form`: done videos, filed by hand) are left alone. Only video
+//! folders that appear after the first run are set up: the first run notes the ones already
+//! there and makes nothing. For each new video folder it makes, named after the folder and saved
+//! inside it:
 //!
 //! - a thumbnail canvas `<name>.psd` (1920×1080 at 300 ppi, a white Background layer), at once;
 //! - a FilmCraft project `<name>.fcproj` once the folder holds video and the files have stopped
@@ -45,6 +50,14 @@ impl State {
         let set = |k: &str| v[k].as_array().map(|a| a.iter().filter_map(|s| s.as_str().map(str::to_owned)).collect()).unwrap_or_default();
         State { psd: set("psd"), project: set("project") }
     }
+    /// Every video folder there now counts as done.
+    fn baseline(&mut self, opts: &Options) {
+        for folder in video_folders(opts) {
+            let key = folder.to_string_lossy().into_owned();
+            self.psd.insert(key.clone());
+            self.project.insert(key);
+        }
+    }
     fn save(&self, root: &Path) -> std::io::Result<()> {
         let v = json!({"psd": self.psd, "project": self.project});
         std::fs::write(root.join(STATE_FILE), serde_json::to_string_pretty(&v).unwrap_or_default())
@@ -65,9 +78,27 @@ fn subfolders(dir: &Path) -> Vec<PathBuf> {
     out
 }
 
-/// Every video folder: `<root>/<channel>/<clips folder>/<video>`.
+/// Section folders whose videos are set up (matched case-insensitively within the name).
+const SECTIONS: &[&str] = &["long form", "shorts"];
+/// Folders inside a section that are never set up: the finished videos.
+const SKIPPED: &str = "finished";
+
+fn name_has(p: &Path, needle: &str) -> bool {
+    p.file_name().is_some_and(|n| n.to_string_lossy().to_lowercase().contains(needle))
+}
+
+/// Every video folder: `<root>/<channel>/<clips folder>/<Long Form or Shorts section>/<video>`,
+/// leaving out the Finished folders.
 fn video_folders(opts: &Options) -> Vec<PathBuf> {
-    subfolders(&opts.root).into_iter().map(|channel| channel.join(&opts.clips_folder)).filter(|c| c.is_dir()).flat_map(|c| subfolders(&c)).collect()
+    subfolders(&opts.root)
+        .into_iter()
+        .map(|channel| channel.join(&opts.clips_folder))
+        .filter(|c| c.is_dir())
+        .flat_map(|c| subfolders(&c))
+        .filter(|section| SECTIONS.iter().any(|s| name_has(section, s)))
+        .flat_map(|section| subfolders(&section))
+        .filter(|video| !name_has(video, SKIPPED))
+        .collect()
 }
 
 /// The folder's own media files (not its subfolders), sorted by name.
@@ -178,7 +209,14 @@ pub(crate) fn run(opts: &Options) -> Result<(), String> {
     if !opts.root.is_dir() {
         return Err(format!("{} is not a folder", opts.root.display()));
     }
+    let first_run = !opts.root.join(STATE_FILE).exists();
     let mut state = State::load(&opts.root);
+    if first_run {
+        // The videos already there are yours: note them, make nothing for them.
+        state.baseline(opts);
+        state.save(&opts.root).map_err(|e| format!("{STATE_FILE}: {e}"))?;
+        println!("{}", json!({"noted": state.project.len(), "note": "folders already there are left alone; new ones will be set up"}));
+    }
     let mut sizes = BTreeMap::new();
     loop {
         let log = scan(opts, &mut state, &mut sizes, !opts.watch);
@@ -206,7 +244,7 @@ mod tests {
     #[test]
     fn a_new_video_folder_gets_a_thumbnail_and_only_once() {
         let dir = tempfile::tempdir().unwrap();
-        let video = dir.path().join("brickstudios").join("Video Clips").join("Lego Zoetrope");
+        let video = dir.path().join("brickstudios").join("Video Clips").join("1) Long Form").join("Lego Zoetrope");
         std::fs::create_dir_all(&video).unwrap();
         let o = opts(dir.path());
         let mut state = State::default();
@@ -221,9 +259,31 @@ mod tests {
     }
 
     #[test]
+    fn finished_videos_other_sections_and_old_folders_are_left_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let clips = dir.path().join("brickstudios").join("Video Clips");
+        let old = clips.join("1) Long Form").join("Pinball Machine 3.0");
+        let finished = clips.join("1) Long Form").join("1) Finished Long Form").join("Done");
+        let frames = clips.join("3) Video Frames").join("Frame");
+        for d in [&old, &finished, &frames] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        let o = opts(dir.path());
+        run(&o).unwrap();
+        assert!(!old.join("Pinball Machine 3.0.psd").exists(), "a folder there before the first run is not touched");
+        let new = clips.join("2) Shorts").join("New Short");
+        std::fs::create_dir_all(&new).unwrap();
+        run(&o).unwrap();
+        assert!(new.join("New Short.psd").exists(), "a folder that appears later is set up");
+        assert!(!clips.join("1) Long Form").join("1) Finished Long Form").join("1) Finished Long Form.psd").exists(), "Finished is not a video");
+        assert!(std::fs::read_dir(&frames).unwrap().next().is_none(), "Video Frames is not looked at");
+        assert!(std::fs::read_dir(&finished).unwrap().next().is_none(), "nothing inside Finished");
+    }
+
+    #[test]
     fn footage_still_growing_waits_for_the_next_pass() {
         let dir = tempfile::tempdir().unwrap();
-        let video = dir.path().join("ch").join("Video Clips").join("v");
+        let video = dir.path().join("ch").join("Video Clips").join("2) Shorts").join("v");
         std::fs::create_dir_all(&video).unwrap();
         std::fs::write(video.join("a.mp4"), b"not really a video").unwrap();
         let o = opts(dir.path());
