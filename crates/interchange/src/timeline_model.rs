@@ -785,6 +785,12 @@ type SharedExport =
     fn(&shared::Project, shared::ItemId, &craft_timeline::ExportOptions, &mut craft_timeline::Report, Option<usize>) -> craft_timeline::Result<String>;
 
 /// Read `text` with a shared timeline reader, keeping its report notes, into FilmCraft's model.
+/// Convert a shared project an app-side reader built (the Premiere project reader) into ours.
+pub(crate) fn from_shared(project: &shared::Project, sequences: Vec<shared::ItemId>) -> crate::Result<crate::Imported> {
+    let project = from_project(project).map_err(|e| crate::Error::Other(e.to_string()))?;
+    Ok(crate::Imported { project, sequences: sequences.into_iter().map(|id| film::ItemId(id.0)).collect() })
+}
+
 fn import_shared(text: &str, opts: &crate::ImportOptions, report: &mut crate::Report, import: SharedImport) -> crate::Result<crate::Imported> {
     let catalog = FilmCatalog;
     let shared_opts =

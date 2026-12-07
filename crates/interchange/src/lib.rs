@@ -39,6 +39,7 @@ pub mod omf;
 #[cfg(test)]
 #[allow(dead_code, reason = "Legacy parser fixtures retained for their regression tests")]
 mod otio;
+mod prproj;
 
 mod common;
 mod comp;
@@ -112,6 +113,9 @@ pub enum Format {
     Aaf,
     /// OMF Interchange 2.0 (Bento container).
     Omf,
+    /// Adobe Premiere Pro project (`.prproj`), import only. Not in [`Format::ALL`], which lists the
+    /// formats that can also be written.
+    Prproj,
 }
 
 impl Format {
@@ -125,6 +129,7 @@ impl Format {
             Format::Otio => "OpenTimelineIO",
             Format::Aaf => "AAF",
             Format::Omf => "OMF",
+            Format::Prproj => "Premiere Pro project",
         }
     }
 
@@ -137,6 +142,7 @@ impl Format {
             Format::Otio => "otio",
             Format::Aaf => "aaf",
             Format::Omf => "omf",
+            Format::Prproj => "prproj",
         }
     }
 
@@ -150,6 +156,7 @@ impl Format {
             "otio" => Some(Format::Otio),
             "aaf" => Some(Format::Aaf),
             "omf" | "omfi" => Some(Format::Omf),
+            "prproj" => Some(Format::Prproj),
             _ => None,
         }
     }
@@ -162,6 +169,9 @@ pub fn detect(bytes: &[u8], extension: Option<&str>) -> Option<Format> {
     }
     if omf::sniff(bytes) && extension.is_none_or(|e| matches!(Format::from_extension(e), None | Some(Format::Omf))) {
         return Some(Format::Omf);
+    }
+    if prproj::sniff(bytes, extension) {
+        return Some(Format::Prproj);
     }
     let head = String::from_utf8_lossy(&bytes[..bytes.len().min(4096)]);
     let head = head.trim_start_matches('\u{feff}').trim_start();
@@ -333,6 +343,13 @@ pub fn import_with(bytes: &[u8], format: Format, opts: &ImportOptions) -> Result
         }
         return Ok((imported, report));
     }
+    if format == Format::Prproj {
+        let mut report = Report::default();
+        let (project, sequences) = prproj::import(bytes, opts, &mut report)?;
+        let mut imported = timeline_model::from_shared(&project, sequences)?;
+        bound_start_timecodes(&mut imported, &mut report);
+        return Ok((imported, report));
+    }
     let text = decode_text(bytes);
     let mut report = Report::default();
     let imported = match format {
@@ -340,7 +357,7 @@ pub fn import_with(bytes: &[u8], format: Format, opts: &ImportOptions) -> Result
         Format::Fcp7Xml => timeline_model::import_fcp7(&text, opts, &mut report)?,
         Format::Fcpxml => timeline_model::import_fcpxml(&text, opts, &mut report)?,
         Format::Otio => timeline_model::import_otio(&text, opts, &mut report)?,
-        Format::Aaf | Format::Omf => return Err(Error::Other("AAF / OMF are binary documents".into())),
+        Format::Aaf | Format::Omf | Format::Prproj => return Err(Error::Other("AAF / OMF / Premiere projects are binary documents".into())),
     };
     let mut imported = imported;
     bound_start_timecodes(&mut imported, &mut report);
@@ -495,6 +512,7 @@ pub fn export(project: &Project, sequence: ItemId, format: Format, opts: &Export
         Format::Fcpxml => timeline_model::export_fcpxml(project, sequence, opts, &mut report)?,
         Format::Otio => timeline_model::export_otio(project, sequence, opts, &mut report)?,
         Format::Aaf | Format::Omf => return Err(Error::Other("AAF / OMF are binary documents".into())),
+        Format::Prproj => return Err(Error::Other("writing Premiere Pro projects is not supported yet".into())),
     };
     Ok((text.into_bytes(), report))
 }
