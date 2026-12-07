@@ -829,3 +829,47 @@ fn keyframe_menu_clear_deletes_only_the_clicked_keyframe_of_a_selection() {
     assert_eq!((scale.len(), position), (1, 1), "2 of 3 keyframes remain: {scale:?}");
     assert!(!scale.contains(&time), "the right-clicked Scale keyframe is the one deleted");
 }
+
+/// FilmCraft Pro: Alt + wheel over the Effect Controls keyframe area zooms it about the pointer,
+/// spreading the keyframes apart, and zooming back out brings them back together. The rows don't
+/// scroll while it zooms.
+#[test]
+fn alt_wheel_zooms_the_keyframe_area() {
+    let (mut d, clip) = Driver::demo();
+    for seconds in [1.0, 2.0] {
+        d.seek(seconds);
+        d.exec("effects.addKeyframe", json!({"clip": clip.id, "effect": "motion", "param": "scale"}));
+    }
+    let times = d.scale(&clip).0;
+    let gap = |d: &mut Driver| {
+        let [a, b] = [times[0], times[1]].map(|t| d.rect(&format!("effectControls.motion.scale.keyframe.{t}")));
+        (b[0] - a[0]).abs()
+    };
+    let before = gap(&mut d);
+    let row_before = d.rect(&format!("effectControls.motion.scale.keyframe.{}", times[0]));
+    let first = d.rect(&format!("effectControls.motion.scale.keyframe.{}", times[0]));
+    let at = egui::pos2((first[0] + first[2] / 2.0) as f32, (first[1] + first[3] / 2.0) as f32);
+    let wheel = |d: &mut Driver, dy: f32| {
+        d.harness.input_mut().events.push(egui::Event::PointerMoved(at));
+        d.harness.input_mut().events.push(egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            source: egui::MouseWheelSource::Wheel,
+            delta: egui::vec2(0.0, dy),
+            modifiers: egui::Modifiers::ALT,
+            phase: egui::TouchPhase::Move,
+        });
+        d.frames(3);
+    };
+    for _ in 0..4 {
+        wheel(&mut d, 40.0);
+    }
+    let zoomed = gap(&mut d);
+    assert!(zoomed > before * 1.5, "zooming in spreads the keyframes: {before} -> {zoomed}");
+    let row_after = d.rect(&format!("effectControls.motion.scale.keyframe.{}", times[0]));
+    assert!((row_after[1] - row_before[1]).abs() < 1.0, "the rows did not scroll");
+    for _ in 0..8 {
+        wheel(&mut d, -40.0);
+    }
+    let back = gap(&mut d);
+    assert!((back - before).abs() < 2.0, "zooming out shows the whole clip again: {before} vs {back}");
+}

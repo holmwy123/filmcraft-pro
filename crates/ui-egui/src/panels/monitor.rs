@@ -180,23 +180,7 @@ fn draw_picture(app: &mut FilmcraftApp, ui: &mut egui::Ui, which: Which, mv: &cr
         let bar = Rect::from_min_max(pos2(ra.min.x, ra.max.y + 2.0), pos2(video_area.max.x, ra.max.y + 22.0));
         monitor_view::compare_bar(app, ui, bar, rate, drop_frame, time_display);
     }
-    if mv.safe_margins {
-        for (f, c) in [(0.9, Color32::from_white_alpha(120)), (0.8, Color32::from_white_alpha(90))] {
-            let r = Rect::from_center_size(pic.center(), pic.size() * f);
-            ui.painter().rect_stroke(r, 0.0, Stroke::new(1.0, c), StrokeKind::Middle);
-        }
-        let c = pic.center();
-        ui.painter().line_segment([c - vec2(8.0, 0.0), c + vec2(8.0, 0.0)], Stroke::new(1.0, Color32::from_white_alpha(120)));
-        ui.painter().line_segment([c - vec2(0.0, 8.0), c + vec2(0.0, 8.0)], Stroke::new(1.0, Color32::from_white_alpha(120)));
-    }
-    if mv.center_crosshair {
-        // Full-length lines through the frame's centre, over a dark line so they read on any picture.
-        let c = pic.center();
-        for (width, color) in [(3.0, Color32::from_black_alpha(110)), (1.0, Color32::from_white_alpha(200))] {
-            ui.painter().line_segment([pos2(pic.min.x, c.y), pos2(pic.max.x, c.y)], Stroke::new(width, color));
-            ui.painter().line_segment([pos2(c.x, pic.min.y), pos2(c.x, pic.max.y)], Stroke::new(width, color));
-        }
-    }
+    paint_frame_guides(ui.painter(), mv, pic);
     if display != DisplayMode::Composite && !compare {
         let label = match display {
             DisplayMode::Composite => tl!("Composite"),
@@ -209,6 +193,32 @@ fn draw_picture(app: &mut FilmcraftApp, ui: &mut egui::Ui, which: Which, mv: &cr
             DisplayMode::VideoAndWaveform => tl!("Video and Waveform"),
         };
         ui.painter().text(pos2(video_area.max.x - 8.0, video_area.min.y + 6.0), Align2::RIGHT_TOP, label, Tokens::ui(10.0), t.text_dim);
+    }
+}
+
+/// Safe Margins and Center Crosshair over the picture.
+fn paint_frame_guides(p: &egui::Painter, mv: &crate::state::MonitorView, pic: Rect) {
+    if mv.safe_margins {
+        for (f, c) in [(0.9, Color32::from_white_alpha(120)), (0.8, Color32::from_white_alpha(90))] {
+            let r = Rect::from_center_size(pic.center(), pic.size() * f);
+            p.rect_stroke(r, 0.0, Stroke::new(1.0, c), StrokeKind::Middle);
+        }
+        let c = pic.center();
+        p.line_segment([c - vec2(8.0, 0.0), c + vec2(8.0, 0.0)], Stroke::new(1.0, Color32::from_white_alpha(120)));
+        p.line_segment([c - vec2(0.0, 8.0), c + vec2(0.0, 8.0)], Stroke::new(1.0, Color32::from_white_alpha(120)));
+    }
+    if mv.center_crosshair {
+        paint_center_crosshair(p, pic);
+    }
+}
+
+/// Center Crosshair: full-length lines through the frame's centre, over a dark line so they read
+/// on any picture.
+fn paint_center_crosshair(p: &egui::Painter, pic: Rect) {
+    let c = pic.center();
+    for (width, color) in [(3.0, Color32::from_black_alpha(110)), (1.0, Color32::from_white_alpha(200))] {
+        p.line_segment([pos2(pic.min.x, c.y), pos2(pic.max.x, c.y)], Stroke::new(width, color));
+        p.line_segment([pos2(c.x, pic.min.y), pos2(c.x, pic.max.y)], Stroke::new(width, color));
     }
 }
 

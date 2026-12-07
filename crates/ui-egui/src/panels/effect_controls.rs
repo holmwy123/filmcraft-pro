@@ -35,6 +35,65 @@ const PROPS_NAV_X: f32 = 26.0;
 /// Properties panel: where a row's value fields end, left of the navigator.
 const PROPS_VALUE_R: f32 = PROPS_NAV_X + NAV_STEP + 12.0;
 
+/// The whole clip: Effect Controls not zoomed.
+const FULL_VIEW: [f64; 2] = [0.0, 1.0];
+/// The smallest part of a clip the keyframe area zooms to.
+const MIN_VIEW: f64 = 0.002;
+
+/// `it` cut down to the part `[a, b]` of it (fractions of its length) that the zoomed keyframe
+/// area shows: its start, length and in point move together, so times map to the same media
+/// times. A reversed clip is never zoomed.
+fn view_of(it: &TrackItem, [a, b]: [f64; 2]) -> TrackItem {
+    if it.reverse || (a <= 0.0 && b >= 1.0) {
+        return it.clone();
+    }
+    let length = it.duration.0 as f64;
+    let skip = Tick((a * length).round() as i64);
+    let mut v = it.clone();
+    v.start = it.start + skip;
+    v.duration = Tick((((b - a) * length).round() as i64).max(1));
+    v.source_in = it.source_in + Tick((skip.0 as f64 * it.speed.abs()).round() as i64);
+    v
+}
+
+/// Alt + wheel over the keyframe area zooms it about the pointer; while zoomed, a sideways
+/// wheel (or Shift + wheel) moves along the clip. The wheel taken here doesn't also scroll the rows.
+fn zoom_input(ui: &egui::Ui, lane: Rect, [a, b]: [f64; 2]) -> [f64; 2] {
+    let ctx = ui.ctx();
+    let Some(pointer) = ctx.pointer_hover_pos().filter(|p| lane.contains(*p)) else { return [a, b] };
+    let wheel = crate::panels::timeline::wheel_input(ctx);
+    let len = (b - a).max(MIN_VIEW);
+    let consume = || ctx.input_mut(|i| i.smooth_scroll_delta = egui::Vec2::ZERO);
+    let zoom = if (wheel.pinch - 1.0).abs() > 1e-4 {
+        Some(1.0 / f64::from(wheel.pinch))
+    } else if wheel.alt && wheel.delta.y != 0.0 {
+        // 25 % per notch (40 points), wheel up zooms in; a notch out undoes a notch in
+        Some((-f64::from(wheel.delta.y) * 1.25_f64.ln() / 40.0).exp())
+    } else {
+        None
+    };
+    if let Some(factor) = zoom {
+        consume();
+        let at = a + len * f64::from(((pointer.x - lane.min.x) / lane.width().max(1.0)).clamp(0.0, 1.0));
+        let new_len = (len * factor).clamp(MIN_VIEW, 1.0);
+        let start = (at - (at - a) * new_len / len).clamp(0.0, 1.0 - new_len);
+        return [start, start + new_len];
+    }
+    let sideways = if wheel.delta.x != 0.0 {
+        wheel.delta.x
+    } else if wheel.shift {
+        wheel.delta.y
+    } else {
+        0.0
+    };
+    if len < 1.0 && sideways != 0.0 {
+        consume();
+        let start = (a - f64::from(sideways) / f64::from(lane.width().max(1.0)) * len).clamp(0.0, 1.0 - len);
+        return [start, start + len];
+    }
+    [a, b]
+}
+
 /// Timeline time at which the clip shows media time `m` (where a keyframe sits in the sequence).
 fn timeline_time_of(it: &TrackItem, m: Tick) -> Tick {
     let offset = if it.reverse { it.source_out() - m - Tick(1) } else { m - it.source_in };
@@ -255,6 +314,12 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
     // keyframe lane header, as Premiere's: a time ruler over the clip's stretch of the sequence,
     // which the playhead's handle rides on, and the clip's bar under it
     let lane = Rect::from_min_max(pos2(split + 4.0, rect.min.y + 4.0), pos2(rect.max.x - 6.0, rect.max.y - 26.0));
+    // Zoom: the keyframe area shows part of the clip. Every row, the ruler and the drags read
+    // the narrowed clip `view_of` gives, so they all agree on where a time is drawn.
+    let view = app.ui.effect_controls_view.filter(|(c, _)| *c == clip.0 && !it.reverse).map_or(FULL_VIEW, |(_, v)| v);
+    let view = zoom_input(ui, lane, view);
+    app.ui.effect_controls_view = (view != FULL_VIEW && !it.reverse).then_some((clip.0, view));
+    let it = view_of(&it, view);
     ui.painter().rect_filled(lane, 0.0, t.tl_bg);
     let dur = it.duration.0.max(1) as f64;
     let lx = |tk: Tick| -> f32 { lane.min.x + (((tk - it.start).0 as f64 / dur) as f32).clamp(0.0, 1.0) * lane.width() };
@@ -275,6 +340,10 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
     let scroll_out = egui::ScrollArea::vertical().id_salt("ec-scroll").auto_shrink([false, false]).show(&mut bui, |bui| {
         for (clip, it, kind) in &clips {
             let clip = *clip;
+            // The playhead's media time is the whole clip's, wherever the zoomed area shows.
+            let mt_now = effect_time_now(it, ph);
+            let viewed = view_of(it, view);
+            let it = &viewed;
             let (hr, _) = bui.allocate_exact_size(vec2(body.width(), 18.0), Sense::hover());
             let heading = if *kind == TrackKind::Video { tl!("Video") } else { tl!("Audio") };
             bui.painter().text(pos2(hr.min.x + 8.0, hr.center().y), Align2::LEFT_CENTER, heading, Tokens::semibold(11.5), t.text_dim);
@@ -295,7 +364,6 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
                 }
                 app.auto.add("effectControls.graphicTimeHint", ir, hint);
             }
-            let mt_now = effect_time_now(it, ph);
             // Premiere lists the fixed effects (Motion, Opacity, Time Remapping / Volume…) first.
             let mut order: Vec<usize> = (0..it.effects.len()).collect();
             order.sort_by_key(|i| !it.effects[*i].def().is_some_and(|d| d.intrinsic));
