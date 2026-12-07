@@ -1,0 +1,53 @@
+# FilmCraft Pro: build a Windows app you can download and run.
+#
+# Actions tab -> "Build Windows app" -> Run workflow. When it finishes (about 30-45 min the
+# first time, faster after that), open the run and download "filmcraft-pro-windows" under
+# Artifacts. Unzip it and run filmcraft.exe. It is unsigned, so Windows SmartScreen may ask you
+# to confirm ("More info" -> "Run anyway").
+name: Build Windows app
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-windows
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install the Rust toolchain from rust-toolchain.toml
+        shell: bash
+        run: rustup show active-toolchain || rustup toolchain install
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: windows-release-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: windows-release-
+
+      - name: Build
+        run: cargo build --release --locked -p filmcraft
+
+      - name: Collect the app
+        shell: bash
+        run: |
+          mkdir -p dist
+          cp target/release/filmcraft.exe dist/
+          cp LICENSE-* NOTICE ATTRIBUTION.md dist/ 2>/dev/null || true
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: filmcraft-pro-windows
+          path: dist/
+          retention-days: 30
