@@ -608,6 +608,17 @@ impl<'a, 'i, 'r> Reader<'a, 'i, 'r> {
         let effect = match (kind, match_name) {
             (shared::TrackKind::Audio, "Constant Gain") => "constant_gain",
             (shared::TrackKind::Audio, "Exponential Fade") => "exponential_fade",
+            // Custom Fade's curve: 0 is a straight (constant gain) fade, Constant Power's own curve is
+            // 19; above 0 bows out like Constant Power, below 0 bows in like an exponential fade.
+            (shared::TrackKind::Audio, "Custom Fade") => match int(item, &["FadeShapeValue"]).unwrap_or(19) {
+                0 => "constant_gain",
+                v => {
+                    if v != 19 {
+                        self.report.info("Custom Fade curves are imported as the nearest of Constant Gain, Constant Power or Exponential Fade");
+                    }
+                    if v > 0 { "constant_power" } else { "exponential_fade" }
+                }
+            },
             (shared::TrackKind::Audio, m) => {
                 if m != "Constant Power" {
                     self.report.warn(format!("audio transition \"{display}\" was imported as Constant Power"));
