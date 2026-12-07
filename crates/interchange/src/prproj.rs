@@ -696,6 +696,11 @@ impl<'a, 'i, 'r> Reader<'a, 'i, 'r> {
         for (name, clips) in std::mem::take(&mut self.skipped_effects) {
             self.report.push_n(crate::Level::Warning, format!("effect \"{name}\" is not imported yet"), clips);
         }
+        if objects.iter().any(|n| n.has_tag_name("VideoFilterComponent") && text(*n, &["MatchName"]) == Some("AE.ADBE Lumetri")) {
+            self.report.info(
+                "Lumetri Color: Basic Correction, Creative sliders and Vignette are imported; curves, color wheels, HSL Secondary and LUTs / looks are not yet",
+            );
+        }
         if objects.iter().any(|n| n.has_tag_name("AudioFilterComponent") && text(*n, &["FilterMatchName"]).is_some_and(|m| m.contains("Channel Volume"))) {
             self.report.info("per-channel volume and track pan are not imported yet; clip volume is");
         }
@@ -771,6 +776,9 @@ enum Conv {
 enum Key {
     Name(&'static str),
     Index(usize),
+    /// The parameter at this place, if it has this name: for effects that repeat names (Lumetri's
+    /// Saturation, Intensity, Temperature…), checked so a reordered list reads nothing wrong.
+    At(usize, &'static str),
 }
 
 struct Mapping {
@@ -782,7 +790,7 @@ struct Mapping {
 }
 
 use Conv::{Choice, Color64, LevelDb, Not, Same};
-use Key::{Index, Name};
+use Key::{At, Index, Name};
 
 const VIDEO_EFFECTS: &[Mapping] = &[
     Mapping {
@@ -867,6 +875,32 @@ const VIDEO_EFFECTS: &[Mapping] = &[
             (Name("Luminance"), "cc_luminance", Same),
         ],
     },
+    // Lumetri Color: Basic Correction, Creative's sliders and Vignette. Curves, Color Wheels, HSL
+    // Secondary and LUTs / looks are not read yet (see `report_unread`).
+    Mapping {
+        premiere: &["AE.ADBE Lumetri"],
+        id: "lumetri",
+        params: &[
+            (At(14, "Temperature"), "temperature", Same),
+            (At(15, "Tint"), "tint", Same),
+            (At(16, "Saturation"), "saturation", Same),
+            (At(19, "Exposure"), "exposure", Same),
+            (At(20, "Contrast"), "contrast", Same),
+            (At(21, "Highlights"), "highlights", Same),
+            (At(22, "Shadows"), "shadows", Same),
+            (At(23, "Whites"), "whites", Same),
+            (At(24, "Blacks"), "blacks", Same),
+            (At(38, "Intensity"), "look_intensity", Same),
+            (At(40, "Faded Film"), "faded_film", Same),
+            (At(41, "Sharpen"), "sharpen", Same),
+            (At(42, "Vibrance"), "vibrance", Same),
+            (At(43, "Saturation"), "creative_sat", Same),
+            (At(110, "Amount"), "vignette_amount", Same),
+            (At(111, "Midpoint"), "vignette_midpoint", Same),
+            (At(112, "Roundness"), "vignette_roundness", Same),
+            (At(113, "Feather"), "vignette_feather", Same),
+        ],
+    },
     Mapping {
         premiere: &["AE.ADBE Gaussian Blur 2", "AE.ADBE Gaussian Blur"],
         id: "gaussian_blur",
@@ -911,6 +945,7 @@ fn effect_from(map: &Mapping, params: &[Node<'_, '_>], size: (u32, u32)) -> shar
         let found = match key {
             Name(name) => params.iter().find(|p| text(**p, &["Name"]) == Some(*name)),
             Index(i) => params.get(*i),
+            At(i, name) => params.get(*i).filter(|p| text(**p, &["Name"]) == Some(*name)),
         };
         let read = match conv {
             // A packed colour is a 64-bit integer that a float would round: keep its digits.
