@@ -300,9 +300,15 @@ impl<'a, 'i, 'r> Reader<'a, 'i, 'r> {
             Some(MediaPath::File(path)) => shared::MediaRef::File { path },
             Some(MediaPath::Generated(code)) => match &code.to_be_bytes() {
                 b"BLAK" => shared::MediaRef::Generator(shared::Generator::BlackVideo),
+                // A graphic (Type tool / Essential Graphics): its layers are effects on each clip.
                 b"GRFV" => {
-                    self.report.warn("titles and graphics made in Premiere are not imported yet");
-                    return None;
+                    let video = self.deref_at(media, &["VideoStream"]);
+                    let (width, height) = video.and_then(frame_size).unwrap_or((1920, 1080));
+                    let rate = video.and_then(|v| int(v, &["FrameRate"])).and_then(rate_from_ticks).unwrap_or_default();
+                    let kind = shared::ItemKind::Uncarried { what: crate::timeline_model::GRAPHIC_CLIP.into(), width, height, rate, duration: Tick::ZERO };
+                    let id = self.project.add_item("Graphic", shared::Label::Rose, kind, None);
+                    self.media.insert(uid, id);
+                    return Some(id);
                 }
                 // Captions and transcripts: reported with their tracks.
                 b"SCPF" | b"STRF" => return None,
@@ -540,7 +546,8 @@ impl<'a, 'i, 'r> Reader<'a, 'i, 'r> {
 
     fn read_clip(&mut self, item: Node<'a, 'i>, seq_size: (u32, u32)) -> Option<shared::TrackItem> {
         let cti = child(item, "ClipTrackItem")?;
-        let start = int(cti, &["TrackItem", "Start"])?;
+        // Premiere leaves Start out when it is 0.
+        let start = int(cti, &["TrackItem", "Start"]).unwrap_or(0);
         let end = int(cti, &["TrackItem", "End"])?;
         if end <= start || start < 0 {
             return None;
@@ -591,7 +598,7 @@ impl<'a, 'i, 'r> Reader<'a, 'i, 'r> {
 
     fn read_transition(&mut self, item: Node<'a, 'i>, kind: shared::TrackKind, clips: &[shared::TrackItem]) -> Option<shared::Transition> {
         let tti = child(item, "TransitionTrackItem")?;
-        let start = Tick(int(tti, &["TrackItem", "Start"])?);
+        let start = Tick(int(tti, &["TrackItem", "Start"]).unwrap_or(0));
         let end = Tick(int(tti, &["TrackItem", "End"])?);
         if end <= start {
             return None;
@@ -655,6 +662,7 @@ impl<'a, 'i, 'r> Reader<'a, 'i, 'r> {
             let params: Vec<Node<'a, 'i>> = self.deref_all(path(component, &["Component", "Params"]));
             let effect = match VIDEO_EFFECTS.iter().find(|m| m.premiere.contains(&match_name)) {
                 Some(map) => Some(effect_from(map, &params, size)),
+                None if match_name == "AE.ADBE Text" => text_layer(&params, size),
                 None => {
                     let display = text(component, &["Component", "DisplayName"]).unwrap_or(match_name);
                     *self.skipped_effects.entry(display.to_string()).or_insert(0) += 1;
@@ -710,10 +718,6 @@ impl<'a, 'i, 'r> Reader<'a, 'i, 'r> {
         if objects.iter().any(|n| n.has_tag_name("AudioFilterComponent") && text(*n, &["FilterMatchName"]).is_some_and(|m| m.contains("Channel Volume"))) {
             self.report.info("per-channel volume and track pan are not imported yet; clip volume is");
         }
-        let keyframed = objects.iter().filter(|n| boolean(**n, &["IsTimeVarying"]) != Some(false) && child(**n, "Keyframes").is_some()).count();
-        if keyframed > 0 {
-            self.report.info("keyframe easing is imported as linear");
-        }
     }
 }
 
@@ -735,6 +739,33 @@ fn parse_value(raw: &str, point: bool, size: (u32, u32)) -> Option<shared::Param
     }
 }
 
+/// A keyframe's temporal easing. After the time and value Premiere writes, comma-separated: the
+/// interpolation (0 linear, 4 hold, 5 Bezier), the Bezier kind (0 free, 2 continuous, 4 auto),
+/// then the incoming speed and influence and the outgoing speed and influence. Ease In and Ease
+/// Out are free Beziers with a flat (zero-speed) incoming or outgoing side; Premiere's plain
+/// Bezier flattens both. Influences are fractions of the neighbouring interval.
+fn read_easing(fields: &[&str], keyframe: &mut shared::Keyframe) {
+    let num = |i: usize| fields.get(i).and_then(|f| f.trim_end_matches('.').parse::<f64>().ok()).filter(|v| v.is_finite());
+    let (Some(kind), Some(bezier)) = (num(2), num(3)) else { return };
+    let flat = |speed: Option<f64>| speed.is_some_and(|s| s.abs() < 1e-9);
+    let (in_flat, out_flat) = (flat(num(4)), flat(num(6)));
+    keyframe.interp = match (kind as i64, bezier as i64) {
+        (4, _) => shared::Interpolation::Hold,
+        (5, 4) => shared::Interpolation::AutoBezier,
+        (5, 2) => shared::Interpolation::ContinuousBezier,
+        (5, _) if in_flat && !out_flat => shared::Interpolation::EaseIn,
+        (5, _) if out_flat && !in_flat => shared::Interpolation::EaseOut,
+        (5, _) => shared::Interpolation::Bezier,
+        _ => shared::Interpolation::Linear,
+    };
+    if let Some(influence) = num(5).filter(|v| *v > 0.0 && *v <= 1.0) {
+        keyframe.in_influence = influence;
+    }
+    if let Some(influence) = num(7).filter(|v| *v > 0.0 && *v <= 1.0) {
+        keyframe.out_influence = influence;
+    }
+}
+
 /// The value at the start and the keyframes (media time) of one parameter object.
 fn read_param(param: Node<'_, '_>, size: (u32, u32)) -> Option<shared::Param> {
     let point = param.has_tag_name("PointComponentParam");
@@ -748,10 +779,12 @@ fn read_param(param: Node<'_, '_>, size: (u32, u32)) -> Option<shared::Param> {
         && let Some(keys) = text(param, &["Keyframes"])
     {
         for key in keys.split(';') {
-            let mut fields = key.split(',');
-            let (Some(time), Some(value)) = (fields.next().and_then(|t| t.trim().parse::<i64>().ok()), fields.next()) else { continue };
+            let fields: Vec<&str> = key.split(',').map(str::trim).collect();
+            let (Some(time), Some(value)) = (fields.first().and_then(|t| t.parse::<i64>().ok()), fields.get(1)) else { continue };
             if let Some(value) = parse_value(value, point, size) {
-                out.keyframes.push(shared::Keyframe::new(Tick(time), value));
+                let mut keyframe = shared::Keyframe::new(Tick(time), value);
+                read_easing(&fields, &mut keyframe);
+                out.keyframes.push(keyframe);
             }
         }
         out.keyframes.sort_by_key(|k| k.time);
@@ -976,6 +1009,201 @@ fn effect_from(map: &Mapping, params: &[Node<'_, '_>], size: (u32, u32)) -> shar
     out
 }
 
+// ---------------------------------------------------------------------------------------------
+// Text layers
+// ---------------------------------------------------------------------------------------------
+
+/// Bounds-checked reads of a FlatBuffer: Premiere stores a text layer's Source Text as one, after
+/// an 8-byte length and a 4-byte magic number. Fields Premiere leaves at their defaults are absent.
+mod flat {
+    pub(super) struct Buf<'a>(pub(super) &'a [u8]);
+
+    impl Buf<'_> {
+        fn u16(&self, at: usize) -> Option<u16> {
+            Some(u16::from_le_bytes(self.0.get(at..at.checked_add(2)?)?.try_into().ok()?))
+        }
+        fn u32(&self, at: usize) -> Option<u32> {
+            Some(u32::from_le_bytes(self.0.get(at..at.checked_add(4)?)?.try_into().ok()?))
+        }
+        fn i32(&self, at: usize) -> Option<i32> {
+            Some(i32::from_le_bytes(self.0.get(at..at.checked_add(4)?)?.try_into().ok()?))
+        }
+        /// The root table.
+        pub(super) fn root(&self) -> Option<usize> {
+            self.u32(0).map(|o| o as usize)
+        }
+        /// Where field `index` of the table at `table` is, if present.
+        fn field(&self, table: usize, index: usize) -> Option<usize> {
+            let vtable = usize::try_from(i64::try_from(table).ok()? - i64::from(self.i32(table)?)).ok()?;
+            let vlen = usize::from(self.u16(vtable)?);
+            let at = 4 + 2 * index;
+            if at + 2 > vlen {
+                return None;
+            }
+            let off = usize::from(self.u16(vtable + at)?);
+            (off != 0).then_some(table + off)
+        }
+        /// The table or vector a field points at.
+        pub(super) fn child(&self, table: usize, index: usize) -> Option<usize> {
+            let at = self.field(table, index)?;
+            at.checked_add(self.u32(at)? as usize).filter(|t| *t < self.0.len())
+        }
+        pub(super) fn f32(&self, table: usize, index: usize) -> Option<f32> {
+            let at = self.field(table, index)?;
+            Some(f32::from_le_bytes(self.0.get(at..at + 4)?.try_into().ok()?)).filter(|v| v.is_finite())
+        }
+        pub(super) fn u8(&self, table: usize, index: usize) -> Option<u8> {
+            self.field(table, index).and_then(|at| self.0.get(at).copied())
+        }
+        pub(super) fn string(&self, table: usize, index: usize) -> Option<String> {
+            let at = self.child(table, index)?;
+            let len = self.u32(at)? as usize;
+            let bytes = self.0.get(at + 4..(at + 4).checked_add(len)?)?;
+            Some(String::from_utf8_lossy(bytes).into_owned())
+        }
+        /// The elements (tables or strings) of the vector a field points at.
+        pub(super) fn vector(&self, table: usize, index: usize) -> Vec<usize> {
+            let Some(at) = self.child(table, index) else { return Vec::new() };
+            let n = self.u32(at).unwrap_or(0).min(4096) as usize;
+            (0..n)
+                .filter_map(|k| {
+                    let slot = at + 4 + 4 * k;
+                    slot.checked_add(self.u32(slot)? as usize).filter(|t| *t < self.0.len())
+                })
+                .collect()
+        }
+        /// A vector of strings.
+        pub(super) fn strings(&self, table: usize, index: usize) -> Vec<String> {
+            self.vector(table, index)
+                .into_iter()
+                .filter_map(|at| {
+                    let len = self.u32(at)? as usize;
+                    Some(String::from_utf8_lossy(self.0.get(at + 4..(at + 4).checked_add(len)?)?).into_owned())
+                })
+                .collect()
+        }
+    }
+}
+
+/// An RGB colour table (fields 0, 1, 2 are red, green, blue; an absent channel is 255).
+fn flat_rgb(buf: &flat::Buf<'_>, table: Option<usize>) -> Option<[f32; 4]> {
+    let t = table?;
+    let c = |i: usize| f32::from(buf.u8(t, i).unwrap_or(255)) / 255.0;
+    Some([c(0), c(1), c(2), 1.0])
+}
+
+/// A PostScript font name as a family and a style: `ArialMT` is Arial Regular, `Montserrat-Black`
+/// Montserrat Black, `BurbankBigCondensed-Black` Burbank Big Condensed Black.
+fn font_from_postscript(name: &str) -> (String, String) {
+    let (family, style) = name.split_once('-').unwrap_or((name, "Regular"));
+    let family = family.strip_suffix("MT").or_else(|| family.strip_suffix("PS")).unwrap_or(family);
+    let spaced = |s: &str| {
+        let mut out = String::new();
+        let chars: Vec<char> = s.chars().collect();
+        for (i, c) in chars.iter().enumerate() {
+            let next_lower = chars.get(i + 1).is_some_and(|n| n.is_lowercase());
+            if i > 0 && c.is_uppercase() && (chars[i - 1].is_lowercase() || next_lower && chars[i - 1].is_uppercase()) {
+                out.push(' ');
+            }
+            out.push(*c);
+        }
+        out
+    };
+    let style = style.strip_suffix("MT").unwrap_or(style);
+    let style = match style {
+        "" | "Roman" | "Regular" | "Book" => "Regular".to_string(),
+        s => spaced(s),
+    };
+    (spaced(family), style)
+}
+
+/// A FilmCraft text layer from Premiere's Text component: the Source Text (text, font, size,
+/// fill, stroke, shadow) and the layer's Position, Scale, Rotation and Opacity.
+fn text_layer(params: &[Node<'_, '_>], frame: (u32, u32)) -> Option<shared::EffectInstance> {
+    use shared::ParamValue as V;
+    let source = params.first()?;
+    let blob = text(*source, &["StartKeyframeValue"])?;
+    let bytes = base64_decode(blob)?;
+    let buf = flat::Buf(bytes.get(12..)?);
+    let root = buf.root()?;
+    let doc = buf.child(root, 0)?;
+    let runs = buf.vector(doc, 0);
+    let words: String = runs.iter().filter_map(|r| buf.string(*r, 0)).collect();
+    let style = runs.first().and_then(|r| buf.child(*r, 1));
+    let fonts = buf.strings(doc, 1);
+    let mut set = BTreeMap::new();
+    let mut put = |k: &str, v: V| {
+        set.insert(k.to_string(), shared::Param::new(v));
+    };
+    put("text", V::Text(words.replace('\r', "\n")));
+    if let Some(font) = fonts.first() {
+        let (family, style_name) = font_from_postscript(font);
+        put("font", V::Text(family));
+        put("font_style", V::Text(style_name));
+    }
+    let style_f32 = |i: usize, default: f32| style.and_then(|s| buf.f32(s, i)).unwrap_or(default);
+    let style_u8 = |i: usize| style.and_then(|s| buf.u8(s, i));
+    put("size", V::Float(f64::from(style_f32(1, 100.0))));
+    put("fill", V::Bool(style_u8(3) != Some(0)));
+    put("fill_color", V::Color(flat_rgb(&buf, style.and_then(|s| buf.child(s, 2))).unwrap_or([1.0; 4])));
+    put("stroke", V::Bool(style_u8(5) == Some(1)));
+    if let Some(c) = flat_rgb(&buf, style.and_then(|s| buf.child(s, 4))) {
+        put("stroke_color", V::Color(c));
+    }
+    put("stroke_width", V::Float(f64::from(style_f32(6, 4.0))));
+    // The shadow is the document's: colour, on, opacity, angle, distance, size, blur.
+    let doc_f32 = |i: usize, default: f32| f64::from(buf.f32(doc, i).unwrap_or(default));
+    put("shadow", V::Bool(buf.u8(doc, 11) == Some(1)));
+    if let Some(c) = flat_rgb(&buf, buf.child(doc, 10)) {
+        put("shadow_color", V::Color(c));
+    }
+    put("shadow_opacity", V::Float(doc_f32(12, 75.0)));
+    put("shadow_angle", V::Float(doc_f32(13, 135.0)));
+    put("shadow_distance", V::Float(doc_f32(14, 7.0)));
+    put("shadow_size", V::Float(doc_f32(15, 0.0)));
+    put("shadow_blur", V::Float(doc_f32(16, 40.0)));
+    let mut layer = shared::EffectInstance { effect: "graphic_text".into(), enabled: true, params: set, ext: None };
+    // The layer's own transform, with keyframes.
+    let transform = Mapping {
+        premiere: &[],
+        id: "graphic_text",
+        params: &[
+            (Name("Position"), "position", Same),
+            (Name("Scale"), "scale", Same),
+            (Name("Rotation"), "rotation", Same),
+            (Name("Opacity"), "opacity", Same),
+        ],
+    };
+    layer.params.extend(effect_from(&transform, params, frame).params);
+    Some(layer)
+}
+
+/// Standard base64 (Premiere's `Encoding="base64"`), whitespace ignored.
+fn base64_decode(text: &str) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity(text.len() * 3 / 4);
+    let (mut acc, mut bits) = (0u32, 0u32);
+    for c in text.bytes() {
+        let v = match c {
+            b'A'..=b'Z' => c - b'A',
+            b'a'..=b'z' => c - b'a' + 26,
+            b'0'..=b'9' => c - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            b'=' => break,
+            b' ' | b'\n' | b'\r' | b'\t' => continue,
+            _ => return None,
+        };
+        acc = (acc << 6) | u32::from(v);
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((acc >> bits) as u8);
+            acc &= (1 << bits) - 1;
+        }
+    }
+    Some(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -988,7 +1216,8 @@ mod tests {
     }
 
     /// A one-sequence project in the shape Premiere writes: V1 holds one clip of a 59.94 fps file,
-    /// at 200 % speed, starting 1 s into the media, linked to its sound on A1, scaled to 150 %.
+    /// at 200 % speed, starting 1 s into the media, linked to its sound on A1, scaled to 150 %. The
+/// sound clip has no `Start`: Premiere leaves it out at 0.
     const DOC: &str = r#"<?xml version="1.0" encoding="UTF-8" ?>
 <PremiereData Version="3">
   <RootProjectItem ObjectUID="root"><ProjectItem><Name>Root Bin</Name></ProjectItem>
@@ -1005,7 +1234,7 @@ mod tests {
   <VideoClipTrack ObjectUID="v1"><ClipTrack><Track><IsLocked>false</IsLocked></Track><ClipItems><TrackItems><TrackItem Index="0" ObjectRef="10"/></TrackItems></ClipItems></ClipTrack></VideoClipTrack>
   <AudioClipTrack ObjectUID="a1"><ClipTrack><Track><IsMuted>true</IsMuted></Track><ClipItems><TrackItems><TrackItem Index="0" ObjectRef="11"/></TrackItems></ClipItems></ClipTrack></AudioClipTrack>
   <VideoClipTrackItem ObjectID="10"><ClipTrackItem><ComponentOwner><Components ObjectRef="30"/></ComponentOwner><TrackItem><Start>0</Start><End>254016000000</End></TrackItem><SubClip ObjectRef="12"/></ClipTrackItem><FrameRect>0,0,1920,1080</FrameRect></VideoClipTrackItem>
-  <AudioClipTrackItem ObjectID="11"><ClipTrackItem><TrackItem><Start>0</Start><End>254016000000</End></TrackItem><SubClip ObjectRef="13"/></ClipTrackItem></AudioClipTrackItem>
+  <AudioClipTrackItem ObjectID="11"><ClipTrackItem><TrackItem><End>254016000000</End></TrackItem><SubClip ObjectRef="13"/></ClipTrackItem></AudioClipTrackItem>
   <SubClip ObjectID="12"><Clip ObjectRef="20"/><Name>Shot A</Name></SubClip>
   <SubClip ObjectID="13"><Clip ObjectRef="21"/><Name>Shot A</Name></SubClip>
   <VideoClip ObjectID="20"><Clip><Source ObjectRef="40"/><InPoint>254016000000</InPoint><OutPoint>762048000000</OutPoint><PlaybackSpeed>2</PlaybackSpeed></Clip></VideoClip>
@@ -1069,6 +1298,37 @@ mod tests {
             Some(shared::ParamValue::Color([r, g, b, a])) => assert!(g > r && g > b && a > 0.99, "green, opaque: {r} {g} {b} {a}"),
             other => panic!("{other:?}"),
         }
+    }
+
+    #[test]
+    fn keyframe_easing_reads_each_premiere_kind() {
+        // Premiere's seven temporal interpolations, in Effect Controls' menu order, as one project
+        // saved them (time, value, kind, Bezier kind, in speed, in influence, out speed, out influence).
+        let saved = [
+            "0,100.,0,0,0,0.16666666666666666,0.46525272915958554,0.16666666666666666",
+            "3275845372800,106.,4,0,0.46525272915958554,0.16666666666666666,0,0.33333333333333331",
+            "6098242550400,98.,5,0,0,0.33333333333333331,0.2276925353848431,0.16666666666666666",
+            "10560681331200,102.,5,0,0.2276925353848431,0.16666666666666666,0,0.33333333333333331",
+            "15752027491200,97.,5,0,0,0.33333333333333331,0,0.33333333333333331",
+            "18574424668800,102.,5,4,0.034037512742793832,0.33333333333333331,0.034037512742793832,0.33333333333333331",
+            "23214852460800,98.,5,2,-0.11162022335206691,0.33333333333333331,-0.11162022335206691,0.33333333333333331",
+        ];
+        use shared::Interpolation as I;
+        let want = [I::Linear, I::Hold, I::EaseIn, I::EaseOut, I::Bezier, I::AutoBezier, I::ContinuousBezier];
+        for (line, want) in saved.iter().zip(want) {
+            let fields: Vec<&str> = line.split(',').collect();
+            let mut k = shared::Keyframe::new(Tick(0), shared::ParamValue::Float(0.0));
+            read_easing(&fields, &mut k);
+            assert_eq!(k.interp, want, "{line}");
+        }
+    }
+
+    #[test]
+    fn font_names_read_as_family_and_style() {
+        assert_eq!(font_from_postscript("ArialMT"), ("Arial".into(), "Regular".into()));
+        assert_eq!(font_from_postscript("Montserrat-Black"), ("Montserrat".into(), "Black".into()));
+        assert_eq!(font_from_postscript("BurbankBigCondensed-Black"), ("Burbank Big Condensed".into(), "Black".into()));
+        assert_eq!(font_from_postscript("Arial-BoldMT"), ("Arial".into(), "Bold".into()));
     }
 
     #[test]

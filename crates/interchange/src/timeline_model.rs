@@ -542,7 +542,7 @@ fn to_project(project: &film::Project, root: film::ItemId) -> Result<shared::Pro
                 serde_json::json!({}),
             ),
             film::ItemKind::Graphic { width, height, rate } => (
-                shared::ItemKind::Uncarried { what: "graphic clip".into(), width: *width, height: *height, rate: *rate, duration: Tick::ZERO },
+                shared::ItemKind::Uncarried { what: GRAPHIC_CLIP.into(), width: *width, height: *height, rate: *rate, duration: Tick::ZERO },
                 serde_json::json!({}),
             ),
             // Scripts are project documents and cannot appear as timeline media.
@@ -562,6 +562,9 @@ fn to_project(project: &film::Project, root: film::ItemId) -> Result<shared::Pro
     }
     Ok(out)
 }
+/// What a graphic's source item is called in the shared model's `Uncarried` kind.
+pub(crate) const GRAPHIC_CLIP: &str = "graphic clip";
+
 fn from_project(project: &shared::Project) -> Result<film::Project, serde_json::Error> {
     let mut builder = crate::common::Builder::new(&project.name);
     let mut out = film::Project::new(&project.name);
@@ -572,6 +575,10 @@ fn from_project(project: &shared::Project) -> Result<film::Project, serde_json::
             shared::ItemKind::Media(m) => film::ItemKind::Media(Box::new(from_media(m, &item.ext)?)),
             shared::ItemKind::Sequence(seq) => film::ItemKind::Sequence(std::sync::Arc::new(from_sequence(seq, &item.ext, &mut builder)?)),
             shared::ItemKind::Subclip { parent, range } => film::ItemKind::Subclip { parent: film::ItemId(parent.0), range: *range, restrict_trims: false },
+            // A graphic's own source item (its layers are effects on the clip), as the writers name it.
+            shared::ItemKind::Uncarried { what, width, height, rate, .. } if what == GRAPHIC_CLIP => {
+                film::ItemKind::Graphic { width: *width, height: *height, rate: *rate }
+            }
             shared::ItemKind::Uncarried { width, height, rate, duration, .. } => {
                 film::ItemKind::AdjustmentLayer { width: *width, height: *height, rate: *rate, duration: *duration }
             }
