@@ -1,0 +1,78 @@
+# FilmCraft Pro: pull in the ArtCraft team's updates from storytold/filmcraft.
+#
+# Runs every Monday and on demand (Actions tab -> Sync upstream -> Run workflow).
+# A clean merge is pushed straight to main. A conflict opens (or updates) an
+# issue labelled `upstream-conflict` instead, and main is left untouched.
+#
+# Upstream often edits .github/workflows/, and GitHub refuses to let the
+# built-in token push those changes. Add a repository secret named SYNC_TOKEN
+# (a fine-grained token for this repo with Contents: write and Workflows: write)
+# so those merges can be pushed too.
+name: Sync upstream
+
+on:
+  schedule:
+    - cron: "17 9 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  issues: write
+
+concurrency:
+  group: sync-upstream
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    if: github.repository != 'storytold/filmcraft'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+          token: ${{ secrets.SYNC_TOKEN || github.token }}
+
+      - name: Merge storytold/filmcraft main
+        id: merge
+        run: |
+          git config user.name "filmcraft-pro-sync[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git remote add upstream https://github.com/storytold/filmcraft.git
+          git fetch --no-tags upstream main
+          if git merge-base --is-ancestor upstream/main HEAD; then
+            echo "Already up to date."
+            echo "result=uptodate" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if git merge --no-edit -m "Sync: merge storytold/filmcraft main" upstream/main; then
+            git push origin HEAD:main
+            echo "result=merged" >> "$GITHUB_OUTPUT"
+          else
+            git diff --name-only --diff-filter=U > conflicts.txt
+            git merge --abort
+            echo "result=conflict" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Report a conflict
+        if: steps.merge.outputs.result == 'conflict'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          {
+            echo "The weekly sync with storytold/filmcraft hit merge conflicts, so main was left as it was."
+            echo
+            echo "Files in conflict:"
+            echo
+            sed 's/^/- `/; s/$/`/' conflicts.txt
+            echo
+            echo "Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          } > body.md
+          gh label create upstream-conflict --color B60205 --force >/dev/null
+          existing=$(gh issue list --label upstream-conflict --state open --json number --jq '.[0].number')
+          if [ -n "$existing" ]; then
+            gh issue comment "$existing" --body-file body.md
+          else
+            gh issue create --title "Upstream sync needs a hand-merge" --label upstream-conflict --body-file body.md
+          fi
