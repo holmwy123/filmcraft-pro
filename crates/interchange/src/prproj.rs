@@ -612,8 +612,14 @@ impl<'a, 'i, 'r> Reader<'a, 'i, 'r> {
             (shared::TrackKind::Video, "AE.ADBE Film Dissolve") => "film_dissolve",
             (shared::TrackKind::Video, "AE.ADBE Additive Dissolve") => "additive_dissolve",
             (shared::TrackKind::Video, _) => {
-                self.report.warn(format!("video transition \"{display}\" was imported as Cross Dissolve"));
-                "cross_dissolve"
+                match filmcraft_project::effect::find_effect_by_name(display).filter(|def| def.kind == filmcraft_project::effect::EffectKind::VideoTransition) {
+                    // FilmCraft has a transition of the same name (Whip, Push, Iris Round…).
+                    Some(def) => def.id,
+                    None => {
+                        self.report.warn(format!("video transition \"{display}\" was imported as Cross Dissolve"));
+                        "cross_dissolve"
+                    }
+                }
             }
         };
         let outgoing = boolean(tti, &["HasOutgoingClip"]).unwrap_or(true);
