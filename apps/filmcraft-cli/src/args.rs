@@ -24,6 +24,9 @@ const VALUED: &[&str] = &[
     "--settings",
     "--gpu-rendering",
     "--when-closed",
+    "--root",
+    "--clips-folder",
+    "--interval",
 ];
 
 #[derive(Debug, Default)]

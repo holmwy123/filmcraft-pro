@@ -37,13 +37,14 @@ jobs:
           restore-keys: windows-release-
 
       - name: Build
-        run: cargo build --release --locked -p filmcraft
+        run: cargo build --release --locked -p filmcraft -p filmcraft-cli
 
       - name: Collect the app
         shell: bash
         run: |
           mkdir -p dist
-          cp target/release/filmcraft.exe dist/
+          cp target/release/filmcraft.exe target/release/filmcraft-cli.exe dist/
+          cp "packaging/pro/FilmCraft Pro Auto Projects.bat" dist/
           cp LICENSE-* NOTICE ATTRIBUTION.md dist/ 2>/dev/null || true
 
       - uses: actions/upload-artifact@v4

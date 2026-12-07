@@ -31,6 +31,7 @@ macro_rules! out {
 }
 
 mod args;
+mod auto_projects;
 mod probe;
 mod project_lock;
 
@@ -106,6 +107,12 @@ SUBCOMMANDS
                                 While FilmCraft is closed, Settings › AI Integrations › When FilmCraft
                                 Is Closed decides (--when-closed overrides it): open it, work without
                                 a window, or report an error. `mcp --bridge` is deprecated
+  auto-projects <root> [--clips-folder \"Video Clips\"] [--watch] [--interval 10]
+                                FilmCraft Pro: for each <root>/<channel>/<clips folder>/<video>
+                                folder, make <video>.psd (1920x1080, 300 ppi) and, once it holds
+                                footage that has stopped copying, <video>.fcproj with its media
+                                imported and a sequence matching the first video. --watch keeps
+                                checking every --interval seconds; never overwrites anything
   help                          this text
   --version                     print the version
 
@@ -363,9 +370,25 @@ async fn cli() {
         "export" => cli_export(&a).await,
         "render" => cli_render(&a).await,
         "mcp" => cli_mcp(&a).await,
+        "auto-projects" => cli_auto_projects(&a),
         other => usage(format!("unknown subcommand `{other}`")),
     }
 }
+/// FilmCraft Pro: `auto-projects` (see `auto_projects`).
+fn cli_auto_projects(a: &Args) {
+    let root = a.pos(1).or_else(|| a.opt("--root")).unwrap_or_else(|| usage("auto-projects <root> [--clips-folder name] [--watch] [--interval seconds]"));
+    let opts = auto_projects::Options {
+        root: std::path::PathBuf::from(root),
+        clips_folder: a.opt("--clips-folder").unwrap_or("Video Clips").to_string(),
+        thumbnail: (1920, 1080, 300.0),
+        watch: a.flag("--watch"),
+        interval: std::time::Duration::from_secs(a.opt("--interval").and_then(|v| v.parse().ok()).unwrap_or(10).max(1)),
+    };
+    if let Err(e) = auto_projects::run(&opts) {
+        fail(e);
+    }
+}
+
 async fn cli_probe(a: &Args) {
     let path = a.pos(1).unwrap_or_else(|| usage("probe <media> [--image-sequence]"));
     match probe::probe(path, a.flag("--image-sequence")) {

@@ -3209,6 +3209,7 @@ name = "filmcraft-cli"
 version = "0.21.1"
 dependencies = [
  "craft-media",
+ "craft-psd",
  "filmcraft-automation",
  "filmcraft-codecs",
  "filmcraft-engine",
