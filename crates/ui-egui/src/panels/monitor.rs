@@ -189,6 +189,14 @@ fn draw_picture(app: &mut FilmcraftApp, ui: &mut egui::Ui, which: Which, mv: &cr
         ui.painter().line_segment([c - vec2(8.0, 0.0), c + vec2(8.0, 0.0)], Stroke::new(1.0, Color32::from_white_alpha(120)));
         ui.painter().line_segment([c - vec2(0.0, 8.0), c + vec2(0.0, 8.0)], Stroke::new(1.0, Color32::from_white_alpha(120)));
     }
+    if mv.center_crosshair {
+        // Full-length lines through the frame's centre, over a dark line so they read on any picture.
+        let c = pic.center();
+        for (width, color) in [(3.0, Color32::from_black_alpha(110)), (1.0, Color32::from_white_alpha(200))] {
+            ui.painter().line_segment([pos2(pic.min.x, c.y), pos2(pic.max.x, c.y)], Stroke::new(width, color));
+            ui.painter().line_segment([pos2(c.x, pic.min.y), pos2(c.x, pic.max.y)], Stroke::new(width, color));
+        }
+    }
     if display != DisplayMode::Composite && !compare {
         let label = match display {
             DisplayMode::Composite => tl!("Composite"),
@@ -219,6 +227,7 @@ fn shown_view(saved: &crate::state::MonitorView, cinema: bool) -> crate::state::
         mv.display = DisplayMode::Composite;
         mv.multicam = false;
         mv.safe_margins = false;
+        mv.center_crosshair = false;
         mv.transparency_grid = false;
         mv.zoom = None;
         mv.show_rulers = false;
@@ -536,6 +545,7 @@ fn controls_row(
         monitor_view::wrench_items(app, ui, which);
         let mv = monitor_view::view_mut(app, which);
         ui.checkbox(&mut mv.safe_margins, tl!("Safe Margins"));
+        ui.checkbox(&mut mv.center_crosshair, tl!("Center Crosshair"));
         ui.checkbox(&mut mv.show_transport, tl!("Show Transport Controls"));
         if which == Which::Source {
             let mut looping = app.source_playback.clock.looping;

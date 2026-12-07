@@ -102,6 +102,7 @@ pub const UI_COMMANDS: &[UiCommand] = &[
     uic!("view.magnification.1600", "1600%", ["View", "Magnification"], None),
     uic!("view.showRulers", "Show Rulers", ["View"], None),
     uic!("view.showGuides", "Show Guides", ["View"], None),
+    uic!("view.centerCrosshair", "Center Crosshair", ["View"], Some("Cmd+Shift+'")),
     uic!("view.lockGuides", "Lock Guides", ["View"], None),
     uic!("view.addGuide", "Add Guide…", ["View"], None),
     uic!("view.clearGuides", "Clear Guides", ["View"], None),

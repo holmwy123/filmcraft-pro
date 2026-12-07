@@ -146,6 +146,11 @@ pub fn route(app: &mut FilmcraftApp, id: &str, params: &Value) -> Option<Result<
             v.safe_margins = toggled(v.safe_margins, params);
             Ok(json!({"monitor": pfx, "safeMargins": v.safe_margins}))
         }
+        "centerCrosshair" => {
+            let v = view_mut(app, w);
+            v.center_crosshair = toggled(v.center_crosshair, params);
+            Ok(json!({"monitor": pfx, "centerCrosshair": v.center_crosshair}))
+        }
         "transparencyGrid" => {
             let v = view_mut(app, w);
             v.transparency_grid = toggled(v.transparency_grid, params);
@@ -310,6 +315,7 @@ pub fn checked(app: &FilmcraftApp, id: &str) -> Option<bool> {
     match rest {
         "highQualityPlayback" => Some(v.high_quality),
         "safeMargins" => Some(v.safe_margins),
+        "centerCrosshair" => Some(v.center_crosshair),
         "transparencyGrid" => Some(v.transparency_grid),
         "showRulers" => Some(v.show_rulers),
         "showGuides" => Some(v.show_guides),
