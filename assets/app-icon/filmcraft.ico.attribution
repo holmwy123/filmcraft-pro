@@ -1,8 +1,8 @@
 asset:        filmcraft.ico
 title:        FilmCraft app icon, Windows .ico (16-256 px)
-author:       Brandon Thomas (FilmCraft owner), for the FilmCraft project
-source:       original work (drawn by the owner in ArtCraft, then vectorised)
+author:       holmwy123, for FilmCraft Pro
+source:       original work: a two-letter monogram on a rounded tile; letter outlines from Montserrat ExtraBold (SIL Open Font License 1.1)
 license:      MIT OR Apache-2.0
 license-file: assets/app-icon/LICENSE.txt
-added:        2026-10-02 by Claude (agent) for Brandon Thomas
-notes:        PNG renders of filmcraft.svg (resvg) packed by cargo xtask ico in packaging/icons.sh. Embedded in filmcraft.exe by apps/filmcraft/build.rs.
+added:        2026-12-07 by Claude (agent) for holmwy123
+notes:        Generated from filmcraft.svg (512 viewBox, rx=112). The font itself is not embedded; only the outlines of the letters Fc.

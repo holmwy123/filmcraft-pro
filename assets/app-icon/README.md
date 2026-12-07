@@ -1,5 +1,11 @@
 # FilmCraft app icon
 
+> **FilmCraft Pro:** the regular (non-nightly) icon is now a **Fc monogram**: a capital and a
+> lowercase letter with a light-to-app-colour gradient on a dark rounded tile (drawn slightly larger
+> at 48 px and below so they stay readable). Letter outlines come from Montserrat ExtraBold
+> (SIL Open Font License 1.1); the font itself is not embedded. The nightly files below still show
+> the original drawing.
+
 **Creature:** an owl with ear tufts, in a frontal head-and-shoulders portrait. It is the template the
 other Crafting App icons follow.
 
