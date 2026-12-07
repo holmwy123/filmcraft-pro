@@ -404,6 +404,37 @@ impl<'a, 'i, 'r> Reader<'a, 'i, 'r> {
         }
     }
 
+    /// The markers a `VideoClip` / `AudioClip` (or a sequence's master clip) carries, in its media time.
+    fn read_markers(&mut self, clip: Node<'a, 'i>) -> Vec<shared::Marker> {
+        let Some(markers) = self.deref_at(clip, &["Clip", "MarkerOwner", "Markers"]) else { return Vec::new() };
+        let mut out = Vec::new();
+        for entry in path(markers, &["Markers"]).map(|m| m.children().filter(Node::is_element).collect::<Vec<_>>()).unwrap_or_default() {
+            let Some(marker) = self.deref_at(entry, &["Second"]) else { continue };
+            let Some(json) = text(marker, &["DVAMarker"]).and_then(|t| serde_json::from_str::<serde_json::Value>(t).ok()) else { continue };
+            let m = &json["DVAMarker"];
+            let Some(start) = m.pointer("/mStartTime/ticks").and_then(serde_json::Value::as_i64).filter(|t| *t >= 0) else { continue };
+            let duration = m.pointer("/mDuration/ticks").and_then(serde_json::Value::as_i64).unwrap_or(0).max(0);
+            let kind = match m["mType"].as_str() {
+                Some("Chapter") => shared::MarkerKind::Chapter,
+                _ => shared::MarkerKind::Comment,
+            };
+            out.push(shared::Marker {
+                id: shared::MarkerId(self.project.alloc_id()),
+                start: Tick(start),
+                duration: Tick(duration),
+                name: m["mName"].as_str().unwrap_or("").to_string(),
+                comment: m["mComment"].as_str().unwrap_or("").to_string(),
+                kind,
+                color: shared::Label::Green,
+                url: String::new(),
+                author: String::new(),
+                ext: None,
+            });
+        }
+        out.sort_by_key(|m| m.start);
+        out
+    }
+
     // -- bins ----------------------------------------------------------------------------------
 
     fn read_bin(&mut self, node: Node<'a, 'i>, bin: Option<shared::BinId>, depth: usize) {
@@ -425,6 +456,13 @@ impl<'a, 'i, 'r> Reader<'a, 'i, 'r> {
                     let Some(clip) = path(master, &["Clips"]).and_then(|c| c.children().find(Node::is_element)).and_then(|c| self.deref(c)) else { continue };
                     if let Some(id) = self.clip_source(clip, name) {
                         self.project.move_item_to_bin(id, bin);
+                        // A sequence's own markers live on its master clip.
+                        if self.project.sequence(id).is_some() {
+                            let markers = self.read_markers(clip);
+                            if let Some(seq) = self.project.sequence_mut(id).filter(|s| s.markers.is_empty()) {
+                                seq.markers = markers;
+                            }
+                        }
                         if let (Some(name), Some(it)) = (name, self.project.item_mut(id)) {
                             it.name = name.to_string();
                         }
@@ -520,7 +558,12 @@ impl<'a, 'i, 'r> Reader<'a, 'i, 'r> {
         let speed = float(clip, &["Clip", "PlaybackSpeed"]).filter(|s| *s != 0.0).unwrap_or(1.0);
         let source_in = int(clip, &["Clip", "InPoint"]).unwrap_or(0).max(0);
         let link = item.attribute("ObjectID").and_then(|id| self.links.get(id).copied());
-        let effects = if item.has_tag_name("VideoClipTrackItem") { self.read_video_effects(cti, frame_size(item).unwrap_or(seq_size)) } else { Vec::new() };
+        let markers = self.read_markers(clip);
+        let effects = if item.has_tag_name("VideoClipTrackItem") {
+            self.read_video_effects(cti, frame_size(item).unwrap_or(seq_size))
+        } else {
+            self.read_audio_effects(cti)
+        };
         let id = shared::ClipId(self.next_clip);
         self.next_clip += 1;
         Some(shared::TrackItem {
@@ -537,7 +580,7 @@ impl<'a, 'i, 'r> Reader<'a, 'i, 'r> {
             link,
             group: None,
             effects,
-            markers: Vec::new(),
+            markers,
             gain_db: 0.0,
             frame_hold: None,
             scale_to_frame: false,
@@ -604,10 +647,9 @@ impl<'a, 'i, 'r> Reader<'a, 'i, 'r> {
             let match_name = text(component, &["MatchName"]).unwrap_or("");
             let bypass = boolean(component, &["Component", "Bypass"]).unwrap_or(false);
             let params: Vec<Node<'a, 'i>> = self.deref_all(path(component, &["Component", "Params"]));
-            let effect = match match_name {
-                "AE.ADBE Motion" => Some(motion(&params, size)),
-                "AE.ADBE Opacity" => Some(opacity(&params)),
-                _ => {
+            let effect = match VIDEO_EFFECTS.iter().find(|m| m.premiere.contains(&match_name)) {
+                Some(map) => Some(effect_from(map, &params, size)),
+                None => {
                     let display = text(component, &["Component", "DisplayName"]).unwrap_or(match_name);
                     *self.skipped_effects.entry(display.to_string()).or_insert(0) += 1;
                     None
@@ -621,17 +663,41 @@ impl<'a, 'i, 'r> Reader<'a, 'i, 'r> {
         out
     }
 
+    /// A sound clip's Volume (the level, with keyframes); other audio effects go in the report.
+    fn read_audio_effects(&mut self, cti: Node<'a, 'i>) -> Vec<shared::EffectInstance> {
+        let Some(chain) = self.deref_at(cti, &["ComponentOwner", "Components"]) else { return Vec::new() };
+        let mut out = Vec::new();
+        for component in self.deref_all(path(chain, &["ComponentChain", "Components"])) {
+            let match_name = text(component, &["FilterMatchName"]).unwrap_or("");
+            if QUIET_AUDIO.contains(&match_name) {
+                continue;
+            }
+            let base = path(component, &["AudioComponent", "Component"]);
+            let bypass = base.and_then(|b| boolean(b, &["Bypass"])).unwrap_or(false);
+            let params: Vec<Node<'a, 'i>> = self.deref_all(base.and_then(|b| path(b, &["Params"])));
+            match AUDIO_EFFECTS.iter().find(|m| m.premiere.contains(&match_name)) {
+                Some(map) => {
+                    let mut effect = effect_from(map, &params, (1, 1));
+                    if !effect.params.is_empty() {
+                        effect.enabled = !bypass;
+                        out.push(effect);
+                    }
+                }
+                None => {
+                    let display = base.and_then(|b| text(b, &["DisplayName"])).filter(|d| !d.is_empty()).unwrap_or(match_name);
+                    *self.skipped_effects.entry(display.to_string()).or_insert(0) += 1;
+                }
+            }
+        }
+        out
+    }
+
     fn report_unread(&mut self, objects: &[Node<'a, 'i>]) {
         for (name, clips) in std::mem::take(&mut self.skipped_effects) {
             self.report.push_n(crate::Level::Warning, format!("effect \"{name}\" is not imported yet"), clips);
         }
-        let audio_effects = objects.iter().filter(|n| n.has_tag_name("AudioFilterComponent")).count();
-        if audio_effects > 0 {
-            self.report.warn("clip volume, pan and audio effects are not imported yet");
-        }
-        let markers = objects.iter().filter(|n| n.has_tag_name("Marker")).count();
-        if markers > 0 {
-            self.report.warn(format!("{markers} marker(s) are not imported yet"));
+        if objects.iter().any(|n| n.has_tag_name("AudioFilterComponent") && text(*n, &["FilterMatchName"]).is_some_and(|m| m.contains("Channel Volume"))) {
+            self.report.info("per-channel volume and track pan are not imported yet; clip volume is");
         }
         let keyframed = objects.iter().filter(|n| boolean(**n, &["IsTimeVarying"]) != Some(false) && child(**n, "Keyframes").is_some()).count();
         if keyframed > 0 {
@@ -685,40 +751,188 @@ fn read_param(param: Node<'_, '_>, size: (u32, u32)) -> Option<shared::Param> {
     Some(out)
 }
 
-fn effect_from(id: &str, params: &[Node<'_, '_>], size: (u32, u32), names: &[(&str, &str)]) -> shared::EffectInstance {
-    let mut out = shared::EffectInstance { effect: id.into(), enabled: true, params: BTreeMap::new(), ext: None };
-    for p in params {
-        let name = text(*p, &["Name"]).unwrap_or("");
-        let key = names.iter().find(|(n, _)| *n == name).map(|(_, k)| *k).or_else(|| {
-            // Motion's uniform-scale checkbox has no name; it is the one boolean parameter.
-            (id == craft_timeline::fx::MOTION && name.is_empty() && text(*p, &["StartKeyframe"]).is_some_and(|k| k.contains("true") || k.contains("false")))
-                .then_some("uniform_scale")
-        });
-        if let (Some(key), Some(param)) = (key, read_param(*p, size)) {
-            out.params.insert(key.into(), param);
+/// How one Premiere parameter becomes one of ours.
+#[derive(Clone, Copy)]
+enum Conv {
+    /// The value as stored.
+    Same,
+    /// A checkbox whose meaning is the opposite of ours.
+    Not,
+    /// A menu: its index.
+    Choice,
+    /// Premiere's clip Level: a gain where 1.0 is +15 dB.
+    LevelDb,
+    /// A colour packed as four 16-bit channels, A R G B, in one 64-bit integer.
+    Color64,
+}
+
+/// Which parameter: by its name, or by its place in the list (for the ones Premiere leaves unnamed).
+#[derive(Clone, Copy)]
+enum Key {
+    Name(&'static str),
+    Index(usize),
+}
+
+struct Mapping {
+    /// Premiere's `MatchName` (video) or `FilterMatchName` (audio).
+    premiere: &'static [&'static str],
+    /// Our effect id.
+    id: &'static str,
+    params: &'static [(Key, &'static str, Conv)],
+}
+
+use Conv::{Choice, Color64, LevelDb, Not, Same};
+use Key::{Index, Name};
+
+const VIDEO_EFFECTS: &[Mapping] = &[
+    Mapping {
+        premiere: &["AE.ADBE Motion"],
+        id: craft_timeline::fx::MOTION,
+        params: &[
+            (Name("Position"), "position", Same),
+            (Name("Scale"), "scale", Same),
+            (Name("Scale Width"), "scale_width", Same),
+            (Index(3), "uniform_scale", Same),
+            (Name("Rotation"), "rotation", Same),
+            (Name("Anchor Point"), "anchor", Same),
+            (Name("Anti-flicker Filter"), "anti_flicker", Same),
+        ],
+    },
+    Mapping { premiere: &["AE.ADBE Opacity"], id: craft_timeline::fx::OPACITY, params: &[(Name("Opacity"), "opacity", Same)] },
+    Mapping {
+        premiere: &["AE.ADBE AECrop"],
+        id: "crop",
+        params: &[
+            (Name("Left"), "left", Same),
+            (Name("Top"), "top", Same),
+            (Name("Right"), "right", Same),
+            (Name("Bottom"), "bottom", Same),
+            (Index(4), "zoom", Same),
+            (Name("Edge Feather"), "feather", Same),
+        ],
+    },
+    Mapping {
+        premiere: &["AE.ADBE Geometry2"],
+        id: "transform",
+        params: &[
+            (Name("Anchor Point"), "anchor", Same),
+            (Name("Position"), "position", Same),
+            (Index(2), "uniform_scale", Same),
+            (Name("Scale Height"), "scale_height", Same),
+            (Name("Scale Width"), "scale_width", Same),
+            (Name("Skew"), "skew", Same),
+            (Name("Skew Axis"), "skew_axis", Same),
+            (Name("Rotation"), "rotation", Same),
+            (Name("Opacity"), "opacity", Same),
+            // Premiere's checkbox is "Use Composition's Shutter Angle"; ours is the effect's own.
+            (Index(9), "shutter_override", Not),
+            (Name("Shutter Angle"), "shutter_angle", Same),
+        ],
+    },
+    Mapping { premiere: &["AE.ADBE Mirror"], id: "mirror", params: &[(Name("Reflection Center"), "center", Same), (Name("Reflection Angle"), "angle", Same)] },
+    Mapping {
+        premiere: &["AE.ADBE Corner Pin"],
+        id: "corner_pin",
+        params: &[
+            (Name("Upper Left"), "upper_left", Same),
+            (Name("Upper Right"), "upper_right", Same),
+            (Name("Lower Left"), "lower_left", Same),
+            (Name("Lower Right"), "lower_right", Same),
+        ],
+    },
+    Mapping { premiere: &["AE.ADBE Mosaic"], id: "mosaic", params: &[(Index(0), "horizontal", Same), (Index(1), "vertical", Same), (Index(2), "sharp", Same)] },
+    Mapping { premiere: &["AE.ADBE Replicate"], id: "replicate", params: &[(Name("Count"), "count", Same)] },
+    Mapping {
+        premiere: &["AE.ADBE Ultra Key"],
+        id: "ultra_key",
+        params: &[
+            (Name("Output"), "output", Choice),
+            (Name("Setting"), "setting", Choice),
+            (Name("Key Color"), "key_color", Color64),
+            (Name("Transparency"), "transparency", Same),
+            (Name("Highlight"), "highlight", Same),
+            (Name("Shadow"), "shadow", Same),
+            (Name("Tolerance"), "tolerance", Same),
+            (Name("Pedestal"), "pedestal", Same),
+            (Name("Choke"), "choke", Same),
+            (Name("Soften"), "soften", Same),
+            (Name("Contrast"), "contrast", Same),
+            (Name("Mid Point"), "mid_point", Same),
+            (Name("Desaturate"), "desaturate", Same),
+            (Name("Range"), "range", Same),
+            (Name("Spill"), "spill", Same),
+            (Name("Luma"), "spill_luma", Same),
+            (Name("Saturation"), "cc_saturation", Same),
+            (Name("Hue"), "cc_hue", Same),
+            (Name("Luminance"), "cc_luminance", Same),
+        ],
+    },
+    Mapping {
+        premiere: &["AE.ADBE Gaussian Blur 2", "AE.ADBE Gaussian Blur"],
+        id: "gaussian_blur",
+        params: &[(Name("Blurriness"), "blurriness", Same), (Name("Blur Dimensions"), "dimensions", Choice), (Index(2), "repeat_edge", Same)],
+    },
+];
+
+const AUDIO_EFFECTS: &[Mapping] = &[Mapping {
+    premiere: &["Internal Volume Stereo", "Internal Volume", "Internal Volume Mono", "Internal Volume 5.1"],
+    id: craft_timeline::fx::VOLUME,
+    params: &[(Name("Level"), "level", LevelDb)],
+}];
+
+/// Premiere's channel volume, panner and the like at their defaults: nothing to say about them.
+const QUIET_AUDIO: &[&str] = &["Internal Channel Volume Stereo", "Internal Channel Volume", "Internal Channel Volume 5.1"];
+
+fn convert(value: shared::ParamValue, conv: Conv) -> Option<shared::ParamValue> {
+    use shared::ParamValue as V;
+    Some(match (conv, value) {
+        (Same, v) => v,
+        (Not, V::Bool(b)) => V::Bool(!b),
+        (Choice, V::Float(f)) if (0.0..1000.0).contains(&f) => V::Choice(f as u32),
+        (LevelDb, V::Float(gain)) => V::Float(if gain > 0.0 { (20.0 * gain.log10() + 15.0).max(-287.5) } else { -287.5 }),
+        (Color64, V::Text(raw)) => {
+            let packed: u64 = raw.parse().ok()?;
+            let channel = |shift: u32| ((packed >> shift) & 0xffff) as f32 / 65535.0;
+            V::Color([channel(32), channel(16), channel(0), channel(48)])
         }
+        _ => return None,
+    })
+}
+
+/// A parameter whose value is kept as written (for [`Conv::Color64`]); no keyframes.
+fn read_raw_param(param: Node<'_, '_>) -> Option<shared::Param> {
+    let raw = text(param, &["StartKeyframe"]).and_then(|k| k.split(',').nth(1)).or_else(|| text(param, &["CurrentValue"]))?;
+    Some(shared::Param::new(shared::ParamValue::Text(raw.trim().to_string())))
+}
+
+fn effect_from(map: &Mapping, params: &[Node<'_, '_>], size: (u32, u32)) -> shared::EffectInstance {
+    let mut out = shared::EffectInstance { effect: map.id.into(), enabled: true, params: BTreeMap::new(), ext: None };
+    for (key, ours, conv) in map.params {
+        let found = match key {
+            Name(name) => params.iter().find(|p| text(**p, &["Name"]) == Some(*name)),
+            Index(i) => params.get(*i),
+        };
+        let read = match conv {
+            // A packed colour is a 64-bit integer that a float would round: keep its digits.
+            Color64 => found.and_then(|p| read_raw_param(*p)),
+            _ => found.and_then(|p| read_param(*p, size)),
+        };
+        let Some(mut param) = read else { continue };
+        let Some(value) = convert(param.value.clone(), *conv) else { continue };
+        param.value = value;
+        param.keyframes = param
+            .keyframes
+            .into_iter()
+            .filter_map(|mut k| {
+                convert(k.value.clone(), *conv).map(|v| {
+                    k.value = v;
+                    k
+                })
+            })
+            .collect();
+        out.params.insert((*ours).into(), param);
     }
     out
-}
-
-fn motion(params: &[Node<'_, '_>], size: (u32, u32)) -> shared::EffectInstance {
-    effect_from(
-        craft_timeline::fx::MOTION,
-        params,
-        size,
-        &[
-            ("Position", "position"),
-            ("Scale", "scale"),
-            ("Scale Width", "scale_width"),
-            ("Rotation", "rotation"),
-            ("Anchor Point", "anchor"),
-            ("Anti-flicker Filter", "anti_flicker"),
-        ],
-    )
-}
-
-fn opacity(params: &[Node<'_, '_>]) -> shared::EffectInstance {
-    effect_from(craft_timeline::fx::OPACITY, params, (1, 1), &[("Opacity", "opacity")])
 }
 
 #[cfg(test)]
@@ -793,6 +1007,27 @@ mod tests {
         assert!(matches!(&media.media, shared::MediaRef::File { path } if path.ends_with("a.mp4")));
         assert!(report.mentions("Lumetri Color"), "unread effects are reported");
         assert!(project.root.children.iter().any(|e| matches!(e, shared::BinEntry::Bin(b) if b.name == "Footage")), "bins come across");
+    }
+
+    #[test]
+    fn clip_level_reads_in_decibels() {
+        let db = |gain: f64| match convert(shared::ParamValue::Float(gain), Conv::LevelDb) {
+            Some(shared::ParamValue::Float(db)) => db,
+            other => panic!("{other:?}"),
+        };
+        assert!(db(0.177_827_94).abs() < 0.01, "Premiere's unity gain is 0 dB");
+        assert!(db(0.5) > 0.0 && db(0.05) < 0.0, "louder and quieter than unity");
+        assert!(db(0.0).is_finite(), "silence stays a number");
+    }
+
+    #[test]
+    fn packed_key_colour_reads_as_rgba() {
+        // A green-screen key colour as Premiere stores it.
+        let packed = 0xff00_5b00_ff00_0800_u64.to_string();
+        match convert(shared::ParamValue::Text(packed), Conv::Color64) {
+            Some(shared::ParamValue::Color([r, g, b, a])) => assert!(g > r && g > b && a > 0.99, "green, opaque: {r} {g} {b} {a}"),
+            other => panic!("{other:?}"),
+        }
     }
 
     #[test]
