@@ -204,15 +204,3 @@ pub(crate) fn show(app: &mut FilmcraftApp, ctx: &egui::Context) {
         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
     }
 }
-
-/// The state in words, for `ui.inspect`.
-pub(crate) fn status_message(app: &FilmcraftApp) -> Option<String> {
-    match &app.updates_rt.fork.phase {
-        Phase::Idle | Phase::UpToDate => None,
-        Phase::Checking(_) => Some("Checking for a newer build".into()),
-        Phase::Available(r) => Some(format!("Build {} is available", r.build)),
-        Phase::Downloading { .. } => Some("Downloading the update".into()),
-        Phase::Ready { rel, .. } => Some(format!("Build {} is ready to install", rel.build)),
-        Phase::Failed(e) => Some(format!("Update failed: {e}")),
-    }
-}
