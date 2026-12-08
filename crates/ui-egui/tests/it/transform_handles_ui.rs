@@ -751,3 +751,24 @@ fn corner_pin_handles_move_its_corners() {
     let after: Vec<(f64, f64)> = ["upper_left", "upper_right", "lower_right", "lower_left"].iter().map(|p| d.point(clip, "corner_pin", p)).collect();
     assert_eq!(after, pins);
 }
+
+/// FilmCraft Pro: with Crop selected, its handles crop the picture's sides on the monitor.
+#[test]
+fn crop_handles_crop_the_side_they_are_dragged_in() {
+    let mut d = Driver::demo();
+    let (clip, _) = d.first_clip();
+    d.exec("effects.setParam", json!({"clip": clip, "effect": "motion", "param": "scale", "value": 50.0}));
+    d.exec("effects.apply", json!({"clips": [clip], "effect": "crop"}));
+    d.exec("timeline.select", json!({"clips": [clip]}));
+    d.exec("effects.select", json!({"clip": clip, "effect": "crop"}));
+    d.frames(2);
+    let undo = d.undo_len();
+    // the right edge's handle, dragged in
+    d.drag("program.crop.handle.5", -40.0, 0.0);
+    assert!(d.num(clip, "crop", "right") > 5.0, "right {}", d.num(clip, "crop", "right"));
+    assert_eq!(d.num(clip, "crop", "left"), 0.0, "the other sides stay");
+    assert_eq!(d.undo_len(), undo + 1, "one undo step per drag");
+    // the top-left corner crops two sides
+    d.drag("program.crop.handle.0", 20.0, 20.0);
+    assert!(d.num(clip, "crop", "left") > 1.0 && d.num(clip, "crop", "top") > 1.0);
+}

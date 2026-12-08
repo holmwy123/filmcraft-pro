@@ -210,6 +210,93 @@ fn selected_effect(app: &FilmcraftApp) -> Option<(Target, &TrackItem, &EffectIns
     Some(((sel.clip, index), it, e, e.def()?))
 }
 
+/// FilmCraft Pro: Crop's box on the monitor while Crop is the selected effect (or one of its rows,
+/// under Motion): the cropped picture's outline with eight handles; dragging a handle crops that
+/// side (a corner, two sides), as Premiere's crop handles do. One drag is one undo step.
+fn crop_overlay(app: &mut FilmcraftApp, ui: &mut egui::Ui, pic: Rect, reach: Rect, frame: (u32, u32), actions: &mut Vec<(String, Value)>) {
+    const CROP_MERGE: &str = "programCrop";
+    let Some(((clip, index), it, e, _)) = selected_effect(app).filter(|s| s.3.id == "crop") else { return };
+    let Some(motion) = it.effects.iter().find(|m| m.effect == "motion") else { return };
+    let mt = it.effect_time_at(app.session.playhead());
+    let Some(pl) = placement(app, it, motion, mt, pic, reach, frame) else { return };
+    let size = filmcraft_render::source_size(&app.session.project, it.item).unwrap_or(frame);
+    let (w, h) = (f64::from(size.0.max(1)), f64::from(size.1.max(1)));
+    let side = |id: &str| e.f64_at(id, mt).clamp(0.0, 100.0) / 100.0;
+    let (l, t, r, b) = (side("left"), side("top"), side("right"), side("bottom"));
+    let quad =
+        [(l * w, t * h), ((1.0 - r) * w, t * h), ((1.0 - r) * w, (1.0 - b) * h), (l * w, (1.0 - b) * h)].map(|(x, y)| sp(&pl.to_screen, Vec2::new(x, y)));
+    let handles = within(handle_points(&quad), reach);
+    let accent = app.tokens.accent;
+    ui.painter().add(egui::Shape::closed_line(quad.to_vec(), Stroke::new(1.0, accent)));
+    app.auto.add("program.crop.box", Rect::from_points(&quad), "Crop");
+    for (n, c) in handles.iter().enumerate() {
+        let side = if n < 4 { CORNER } else { EDGE };
+        let hr = Rect::from_center_size(*c, vec2(side, side));
+        ui.painter().rect_filled(hr, 0.0, Color32::WHITE);
+        ui.painter().rect_stroke(hr, 0.0, Stroke::new(1.0, accent), StrokeKind::Outside);
+        app.auto.add(&format!("program.crop.handle.{n}"), hr.expand(GRAB - side / 2.0), "crop handle");
+    }
+    let id = egui::Id::unique("program-crop");
+    let resp = ui.interact(Rect::from_points(&handles).expand(GRAB), id, Sense::drag());
+    let near = |p: Pos2| handles.iter().position(|c| (*c - p).length() <= GRAB);
+    let held_id = id.with("held");
+    if resp.drag_started_by(egui::PointerButton::Primary) {
+        let p = ui.input(|i| i.pointer.press_origin()).or(resp.interact_pointer_pos());
+        match p.and_then(near) {
+            Some(n) => ui.data_mut(|d| {
+                d.insert_temp(held_id, n);
+            }),
+            None => ui.data_mut(|d| d.remove::<usize>(held_id)),
+        }
+    }
+    let held: Option<usize> = ui.data(|d| d.get_temp(held_id));
+    if let Some(n) = held
+        && resp.dragged()
+        && let Some(cur) = resp.interact_pointer_pos()
+        && let Some(inv) = pl.to_screen.inverse()
+    {
+        let q = inv.apply(Vec2::new(f64::from(cur.x), f64::from(cur.y)));
+        let (fx, fy) = ((q.x / w).clamp(0.0, 1.0), (q.y / h).clamp(0.0, 1.0));
+        // which sides handle n moves: TL, TR, BR, BL, then the top, right, bottom and left edges
+        let (left, top, right, bottom) = match n {
+            0 => (true, true, false, false),
+            1 => (false, true, true, false),
+            2 => (false, false, true, true),
+            3 => (true, false, false, true),
+            4 => (false, true, false, false),
+            5 => (false, false, true, false),
+            6 => (false, false, false, true),
+            _ => (true, false, false, false),
+        };
+        let mut set = |param: &str, v: f64| {
+            actions.push((
+                "effects.setParam".into(),
+                json!({"clip": clip.0, "effect": index, "param": param, "value": (v * 100.0).clamp(0.0, 100.0), "merge": CROP_MERGE}),
+            ));
+        };
+        if left {
+            set("left", fx.min(1.0 - r - 0.01));
+        }
+        if right {
+            set("right", (1.0 - fx).min(1.0 - l - 0.01));
+        }
+        if top {
+            set("top", fy.min(1.0 - b - 0.01));
+        }
+        if bottom {
+            set("bottom", (1.0 - fy).min(1.0 - t - 0.01));
+        }
+    }
+    if let Some(p) = resp.hover_pos().or(resp.interact_pointer_pos())
+        && let Some(n) = held.filter(|_| resp.dragged()).or_else(|| near(p))
+    {
+        ui.ctx().set_cursor_icon(resize_cursor(handles[n] - centre(&quad)));
+    }
+    if resp.drag_stopped() {
+        ui.data_mut(|d| d.remove::<usize>(held_id));
+    }
+}
+
 /// FilmCraft Pro: with no effect selected, the Motion of the one video clip selected under the
 /// playhead, so its box (and rotating just outside a corner) is there as soon as the clip is
 /// selected, as in Premiere.
@@ -626,6 +713,7 @@ pub fn monitor_overlay(app: &mut FilmcraftApp, ui: &mut egui::Ui, pic: Rect, fra
     if let Some((sel, pins)) = selected_pins(app, pic, reach, frame) {
         pin_overlay(app, ui, sel, &pins, &mut actions);
     }
+    crop_overlay(app, ui, pic, reach, frame, &mut actions);
     // FilmCraft Pro: one click on a clip's picture selects it and shows its box (as in Premiere);
     // one click on the picture where no clip is lets go of the selection
     let single = ui.input(|i| i.pointer.button_clicked(egui::PointerButton::Primary)) && !double;
