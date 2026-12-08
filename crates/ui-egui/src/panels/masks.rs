@@ -838,6 +838,59 @@ fn ai_overlay(app: &mut FilmcraftApp, ui: &mut egui::Ui, pic: Rect, frame: (u32,
             Err(e) => app.ui.status = e.to_string(),
         }
     }
+    // hovering: the object under the pointer is highlighted once the pointer rests (the frame is
+    // encoded in the background the first time; until then nothing shows)
+    let hover_key = egui::Id::unique("ai-mask-hover");
+    let now = ui.input(|i| i.time);
+    match resp.hover_pos() {
+        Some(p) if !resp.clicked() => {
+            let (last_p, since, shown_for): (Option<Pos2>, f64, Option<Pos2>) = ui.data(|d| d.get_temp(hover_key)).unwrap_or((None, now, None));
+            let moved = last_p.is_none_or(|q| (q - p).length() > 2.0);
+            let since = if moved { now } else { since };
+            let mut shown = shown_for;
+            if now - since >= 0.12 && shown_for.is_none_or(|q| (q - p).length() > 2.0) {
+                let c = to_clip.apply(Vec2::new(p.x as f64, p.y as f64));
+                match app.session.execute("masks.aiPreview", json!({"clip": clip.0, "x": c.x, "y": c.y})) {
+                    Ok(r) if r.get("pending").is_some() => ui.ctx().request_repaint_after(std::time::Duration::from_millis(100)),
+                    Ok(r) => {
+                        let outlines: Vec<Vec<Vec2>> = r["outlines"]
+                            .as_array()
+                            .map(|a| {
+                                a.iter()
+                                    .map(|o| {
+                                        o.as_array()
+                                            .map(|pts| pts.iter().map(|q| Vec2::new(q[0].as_f64().unwrap_or(0.0), q[1].as_f64().unwrap_or(0.0))).collect())
+                                            .unwrap_or_default()
+                                    })
+                                    .collect()
+                            })
+                            .unwrap_or_default();
+                        ui.data_mut(|d| d.insert_temp(hover_key.with("outlines"), (mt, outlines)));
+                        shown = Some(p);
+                    }
+                    Err(e) => app.ui.status = e.to_string(),
+                }
+            } else if now - since < 0.12 {
+                ui.ctx().request_repaint_after(std::time::Duration::from_millis(130));
+            }
+            ui.data_mut(|d| d.insert_temp(hover_key, (Some(p), since, shown)));
+            let hovered: Option<(Tick, Vec<Vec<Vec2>>)> = ui.data(|d| d.get_temp(hover_key.with("outlines")));
+            if let Some((t, outlines)) = hovered.filter(|(t, _)| *t == mt) {
+                let _ = t;
+                let painter = ui.painter().with_clip_rect(pic);
+                let glow = app.tokens.accent.gamma_multiply(0.35);
+                for o in outlines.iter().filter(|o| o.len() >= 3) {
+                    let pts: Vec<Pos2> = o.iter().map(|v| sp(&to_screen, *v)).collect();
+                    painter.add(egui::Shape::closed_line(pts.clone(), egui::Stroke::new(5.0, glow)));
+                    painter.add(egui::Shape::closed_line(pts, egui::Stroke::new(1.5, Color32::WHITE)));
+                }
+            }
+        }
+        _ => ui.data_mut(|d| {
+            d.remove::<(Option<Pos2>, f64, Option<Pos2>)>(hover_key);
+            d.remove::<(Tick, Vec<Vec<Vec2>>)>(hover_key.with("outlines"));
+        }),
+    }
     // the mask's outlines
     if let Some(k) = ai_mask
         && let Some(m) = it.effects.get(tool.effect).and_then(|e| e.masks.get(k))

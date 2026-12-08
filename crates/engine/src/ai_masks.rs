@@ -52,6 +52,7 @@ pub fn commands() -> Vec<CommandSpec> {
             r#"{"clip":id?,"effect":int|str?,"mask":int?,"x":f64,"y":f64 (clip pixels),"add":bool (false: take away)?,"new":bool (start a new AI mask)?,"time":ticks?}"#,
             imp::select,
         ),
+        spec("masks.aiPreview", "Preview Object (AI Mask)", r#"{"clip":id?,"x":f64,"y":f64 (clip pixels),"time":ticks?}"#, imp::preview),
         spec(
             "masks.aiTrack",
             "Track AI Mask",
@@ -89,6 +90,9 @@ mod imp {
     pub fn track(_: &mut Session, _: &Value) -> Result<Value> {
         Err(crate::EngineError::Other(OFF.into()))
     }
+    pub fn preview(_: &mut Session, _: &Value) -> Result<Value> {
+        Err(crate::EngineError::Other(OFF.into()))
+    }
     pub fn unload() {}
     pub fn idle_unload(_: std::time::Duration) {}
     pub fn loaded() -> Option<String> {
@@ -124,9 +128,17 @@ mod imp {
         trackers: HashMap<Key, Tracker>,
         /// A tracking job is using the model.
         busy: bool,
+        /// The frame last encoded (for hovering and clicking on it), by media item and time.
+        frame: Option<(FrameKey, Arc<(Embedding, Frame)>)>,
+        /// The frame being encoded in the background.
+        encoding: Option<FrameKey>,
     }
 
+    type FrameKey = (u64, i64);
+
     static HOST: Mutex<Option<Host>> = Mutex::new(None);
+    /// The model is being loaded in the background (hovering doesn't wait for it).
+    static LOADING: Mutex<bool> = Mutex::new(false);
 
     fn host() -> MutexGuard<'static, Option<Host>> {
         HOST.lock().unwrap_or_else(|e| e.into_inner())
@@ -218,11 +230,21 @@ mod imp {
         let ws = Weights::from_pytorch_file(&models::path(&dir, m)).map_err(|e| EngineError::Other(e.to_string()))?;
         let (device, label) = filmcraft_segment::pick_device(s.prefs.ai.use_gpu).ok_or_else(|| EngineError::Other("no device to run AI masks on".into()))?;
         let sam = Sam2::load(&ws, (m.config)(), &device).map_err(|e| EngineError::Other(e.to_string()))?;
-        *host() = Some(Host { sam: Arc::new(sam), model: m.id.into(), device: label, last_used: Instant::now(), trackers: HashMap::new(), busy: false });
+        *host() = Some(Host {
+            sam: Arc::new(sam),
+            model: m.id.into(),
+            device: label,
+            last_used: Instant::now(),
+            trackers: HashMap::new(),
+            busy: false,
+            frame: None,
+            encoding: None,
+        });
         Ok(())
     }
 
     /// A decoded frame, RGB8.
+    #[derive(Clone)]
     struct Frame {
         rgb: Vec<u8>,
         w: usize,
@@ -322,7 +344,15 @@ mod imp {
         }
         h.last_used = Instant::now();
         let sam = h.sam.clone();
-        let (emb, picture) = embed(&sam, &src, mt, size).ok_or_else(|| EngineError::Other("can't decode the frame".into()))?;
+        let fkey: FrameKey = (it.item.0, mt.0);
+        let (emb, picture) = match h.frame.as_ref().filter(|(k, _)| *k == fkey) {
+            Some((_, f)) => (f.0.clone(), f.1.clone()),
+            None => {
+                let e = embed(&sam, &src, mt, size).ok_or_else(|| EngineError::Other("can't decode the frame".into()))?;
+                h.frame = Some((fkey, Arc::new(e.clone())));
+                e
+            }
+        };
         // a new mask: add it first, so its index is known
         if fresh {
             let (clip, effect) = (t.clip, t.effect);
@@ -377,6 +407,102 @@ mod imp {
             Ok(())
         })?;
         Ok(json!({"mask": mi, "effect": effect, "found": found, "pieces": if found { pieces } else { 0 }, "objectScore": r.obj_score}))
+    }
+
+    /// What would be selected at a point: the outlines (clip pixels) of the object under it, for
+    /// highlighting while hovering. Loading the model and encoding the frame happen in the
+    /// background; until then the answer is `{"pending": …}` and the caller asks again.
+    pub fn preview(s: &mut Session, p: &Value) -> Result<Value> {
+        const CMD: &str = "masks.aiPreview";
+        let (x, y) = (f64_p(p, "x").ok_or_else(|| bad(CMD, "need `x`"))?, f64_p(p, "y").ok_or_else(|| bad(CMD, "need `y`"))?);
+        let clip = target_clip(s, p)?;
+        let it = s.active_sequence().and_then(|q| q.find_item(clip)).map(|(_, i)| i.clone()).ok_or_else(|| bad(CMD, "no such clip"))?;
+        let ph = time_p(s, p, "").unwrap_or(s.playhead());
+        if !it.range().contains(ph) {
+            return Ok(json!({"outlines": []}));
+        }
+        let mt = it.source_time_at(ph);
+        let src = s.source(it.item).ok_or_else(|| EngineError::Other("the clip has no media".into()))?;
+        let size = filmcraft_render::source_size(&s.project, it.item).ok_or_else(|| bad(CMD, "the clip has no picture"))?;
+        // the model: loaded in the background the first time
+        let loaded_now = host().as_ref().is_some_and(|h| h.model == s.prefs.ai.mask_model);
+        if !loaded_now {
+            let mut loading = LOADING.lock().unwrap_or_else(|e| e.into_inner());
+            if !*loading {
+                let m = models::find(&s.prefs.ai.mask_model).unwrap_or(&models::MODELS[3]);
+                let dir = models_dir()?;
+                if !models::installed(&dir, m) {
+                    return Err(EngineError::Other(format!("{} isn't downloaded yet", m.name)));
+                }
+                *loading = true;
+                let gpu = s.prefs.ai.use_gpu;
+                std::thread::Builder::new()
+                    .name("filmcraft-ai-load".into())
+                    .spawn(move || {
+                        let loaded = Weights::from_pytorch_file(&models::path(&dir, m)).ok().and_then(|ws| {
+                            filmcraft_segment::pick_device(gpu).and_then(|(d, label)| Sam2::load(&ws, (m.config)(), &d).ok().map(|sam| (sam, label)))
+                        });
+                        if let Some((sam, label)) = loaded {
+                            *host() = Some(Host {
+                                sam: Arc::new(sam),
+                                model: m.id.into(),
+                                device: label,
+                                last_used: Instant::now(),
+                                trackers: HashMap::new(),
+                                busy: false,
+                                frame: None,
+                                encoding: None,
+                            });
+                        }
+                        *LOADING.lock().unwrap_or_else(|e| e.into_inner()) = false;
+                    })
+                    .map_err(|e| EngineError::Other(e.to_string()))?;
+            }
+            return Ok(json!({"pending": "loading"}));
+        }
+        let key: FrameKey = (it.item.0, mt.0);
+        let mut g = host();
+        let Some(h) = g.as_mut() else { return Ok(json!({"pending": "loading"})) };
+        if h.busy {
+            return Ok(json!({"outlines": [], "busy": true}));
+        }
+        h.last_used = Instant::now();
+        let cached = h.frame.as_ref().filter(|(k, _)| *k == key).map(|(_, f)| f.clone());
+        let Some(frame) = cached else {
+            if h.encoding != Some(key) {
+                h.encoding = Some(key);
+                let sam = h.sam.clone();
+                std::thread::Builder::new()
+                    .name("filmcraft-ai-encode".into())
+                    .spawn(move || {
+                        let e = embed(&sam, &src, mt, size);
+                        if let Some(h) = host().as_mut() {
+                            if let Some(e) = e {
+                                h.frame = Some((key, Arc::new(e)));
+                            }
+                            if h.encoding == Some(key) {
+                                h.encoding = None;
+                            }
+                        }
+                    })
+                    .map_err(|e| EngineError::Other(e.to_string()))?;
+            }
+            return Ok(json!({"pending": "encoding"}));
+        };
+        let sam = h.sam.clone();
+        drop(g);
+        let side = sam.config.image_size as f64;
+        let pt = Point { x: (x / f64::from(size.0.max(1)) * side) as f32, y: (y / f64::from(size.1.max(1)) * side) as f32, add: true };
+        let pred = sam.predict(&frame.0, &[pt], None, true);
+        let found = pred.score() > 0.0;
+        let path = path_of(filmcraft_segment::logit_field(pred.best_mask(), 1), size);
+        let outline = |o: &[Vec2]| o.iter().map(|v| json!([v.x, v.y])).collect::<Vec<_>>();
+        let mut outlines = Vec::new();
+        if found && !path.vertices.is_empty() {
+            outlines.push(outline(&path.vertices.iter().map(|v| v.p).collect::<Vec<_>>()));
+            outlines.extend(path.extra.iter().map(|o| outline(o)));
+        }
+        Ok(json!({"outlines": outlines}))
     }
 
     pub fn track(s: &mut Session, p: &Value) -> Result<Value> {
@@ -509,7 +635,16 @@ mod imp {
     /// Tests: put a model in memory under `id` (the small random-weight fixture model).
     #[cfg(test)]
     pub(crate) fn install(sam: Sam2, id: &str) {
-        *host() = Some(Host { sam: Arc::new(sam), model: id.into(), device: "CPU", last_used: Instant::now(), trackers: HashMap::new(), busy: false });
+        *host() = Some(Host {
+            sam: Arc::new(sam),
+            model: id.into(),
+            device: "CPU",
+            last_used: Instant::now(),
+            trackers: HashMap::new(),
+            busy: false,
+            frame: None,
+            encoding: None,
+        });
     }
 }
 
@@ -540,6 +675,16 @@ mod tests {
         s.state.selection = vec![it.id];
         s.prefs.ai.mask_model = "test-small".into();
         imp::install(small_model(), "test-small");
+        // hovering: the frame is encoded in the background, then the outline under the point comes back
+        let mut answer = json!({});
+        for _ in 0..200 {
+            answer = s.execute("masks.aiPreview", json!({"x": 900.0, "y": 500.0})).unwrap();
+            if answer.get("pending").is_none() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(answer["outlines"].is_array(), "{answer}");
         let r = s.execute("masks.aiSelect", json!({"x": 900.0, "y": 500.0})).unwrap();
         let mi = r["mask"].as_u64().unwrap() as usize;
         let mask =
