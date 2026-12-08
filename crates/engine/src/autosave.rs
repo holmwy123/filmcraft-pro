@@ -200,6 +200,8 @@ pub struct Preferences {
     /// does while the app is closed. Only the person changes them: `prefs.set` and `prefs.reset`
     /// refuse this section ([`crate::Session::set_agent_settings`] is the dialog's way in).
     pub integrations: craft_control::agents::AgentSettings,
+    /// FilmCraft Pro: a project for each new video folder, made when FilmCraft opens.
+    pub auto_projects: crate::auto_projects::AutoProjectPrefs,
 }
 
 impl Default for Preferences {
@@ -228,6 +230,7 @@ impl Default for Preferences {
             project_panel: Default::default(),
             media_browser: Default::default(),
             integrations: Default::default(),
+            auto_projects: Default::default(),
         }
     }
 }

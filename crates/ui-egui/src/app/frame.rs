@@ -59,6 +59,52 @@ impl FilmcraftApp {
         }
     }
 
+    /// Once per app run, set up new video folders (Settings ▸ Auto Projects) on a worker thread,
+    /// then say what was made in the status bar.
+    pub(super) fn tick_auto_projects(&mut self, ctx: &egui::Context) {
+        type Slot = std::sync::Arc<std::sync::Mutex<Option<Result<Vec<serde_json::Value>, String>>>>;
+        let key = egui::Id::unique("autoProjects.result");
+        match ctx.data(|d| d.get_temp::<Slot>(key)) {
+            None => {
+                let slot: Slot = Default::default();
+                ctx.data_mut(|d| d.insert_temp(key, slot.clone()));
+                let Some(opts) = self.session.prefs.auto_projects.options() else { return };
+                if !opts.root.is_dir() {
+                    return;
+                }
+                let ctx = ctx.clone();
+                let spawned = std::thread::Builder::new().name("auto-projects".into()).spawn(move || {
+                    let r = filmcraft_engine::auto_projects::run(&opts);
+                    if let Ok(mut s) = slot.lock() {
+                        *s = Some(r);
+                    }
+                    ctx.request_repaint();
+                });
+                if let Err(e) = spawned {
+                    self.status(e.to_string());
+                }
+            }
+            Some(slot) => {
+                let Some(r) = slot.lock().ok().and_then(|mut s| s.take()) else { return };
+                match r {
+                    Ok(log) => {
+                        let made: Vec<&str> = log.iter().filter_map(|l| l["made"].as_str()).collect();
+                        let failed = log.iter().filter(|l| l["failed"].is_string()).count();
+                        if !made.is_empty() {
+                            let names: Vec<String> =
+                                made.iter().filter_map(|p| std::path::Path::new(p).file_stem().map(|n| n.to_string_lossy().into_owned())).collect();
+                            self.status(format!("New project(s) set up: {}", names.join(", ")));
+                        }
+                        if failed > 0 {
+                            self.status(format!("{failed} new video folder(s) could not be set up"));
+                        }
+                    }
+                    Err(e) => self.status(e),
+                }
+            }
+        }
+    }
+
     /// Top-level UI pass: set the language, honor the injected panic test hook, lay out header, body and status bar, and dispatch the active mode.
     pub(super) fn frame(&mut self, ui: &mut egui::Ui) {
         i18n::set_current(self.ui.language);

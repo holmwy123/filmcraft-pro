@@ -30,7 +30,6 @@ filmcraft-platform = { workspace = true }
 craft-media = { workspace = true, features = ["mpegts", "mxf", "ogg"] }
 filmcraft-automation = { workspace = true }
 serde_json = { workspace = true }
-craft-psd = { workspace = true }
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 
 [dev-dependencies]

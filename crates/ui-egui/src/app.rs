@@ -294,6 +294,8 @@ impl FilmcraftApp {
         self.tick_media_refresh(ctx, now);
         #[cfg(not(target_arch = "wasm32"))]
         self.tick_watch_folders(ctx);
+        #[cfg(not(target_arch = "wasm32"))]
+        self.tick_auto_projects(ctx);
     }
 
     /// Apply engine events that change the active sequence/view, IME target, toast or project.

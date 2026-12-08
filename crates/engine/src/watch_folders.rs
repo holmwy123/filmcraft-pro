@@ -20,7 +20,8 @@ pub const MEDIA_EXT: &[&str] = &["mp4", "mov", "m4v", "mxf", "mts", "m2ts", "avi
 /// A file written to more recently than this is taken to be still copying.
 pub const SETTLE_SECS: u64 = 10;
 
-fn settled(file: &str, now: SystemTime) -> bool {
+/// Whether `file` has something in it and nothing has written to it for [`SETTLE_SECS`].
+pub fn settled(file: &str, now: SystemTime) -> bool {
     std::fs::metadata(file)
         .ok()
         .filter(|m| m.len() > 0)

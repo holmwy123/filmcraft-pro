@@ -26,8 +26,6 @@ const VALUED: &[&str] = &[
     "--when-closed",
     "--root",
     "--clips-folder",
-    "--interval",
-    "--psd-dir",
     "--project-dir",
 ];
 

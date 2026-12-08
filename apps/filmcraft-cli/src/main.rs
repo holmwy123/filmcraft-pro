@@ -31,7 +31,6 @@ macro_rules! out {
 }
 
 mod args;
-mod auto_projects;
 mod probe;
 mod project_lock;
 
@@ -107,14 +106,12 @@ SUBCOMMANDS
                                 While FilmCraft is closed, Settings › AI Integrations › When FilmCraft
                                 Is Closed decides (--when-closed overrides it): open it, work without
                                 a window, or report an error. `mcp --bridge` is deprecated
-  auto-projects <root> [--psd-dir d] [--project-dir d] [--clips-folder \"Video Clips\"] [--watch] [--interval 10]
+  auto-projects <root> [--project-dir d] [--clips-folder \"Video Clips\"]
                                 FilmCraft Pro: for each new <root>/<channel>/<clips folder>/
                                 <Long Form or Shorts>/<video> folder (not Finished ones, and not
-                                those there at the first run), make <video>.psd (1920x1080, 300 ppi) and, once it holds
-                                footage that has stopped copying, <video>.fcproj with its media
-                                imported and a sequence matching the first video (in --psd-dir and
-                                --project-dir, else in the video folder). --watch keeps
-                                checking every --interval seconds; never overwrites anything
+                                those there at the first run) holding copied footage, make
+                                <video>.fcproj with its video and sound. FilmCraft does this
+                                itself when it opens (Settings > Auto Projects)
   help                          this text
   --version                     print the version
 
@@ -376,23 +373,17 @@ async fn cli() {
         other => usage(format!("unknown subcommand `{other}`")),
     }
 }
-/// FilmCraft Pro: `auto-projects` (see `auto_projects`).
+/// FilmCraft Pro: `auto-projects` (see `filmcraft_engine::auto_projects`; FilmCraft runs it on open).
 fn cli_auto_projects(a: &Args) {
-    let root = a
-        .pos(1)
-        .or_else(|| a.opt("--root"))
-        .unwrap_or_else(|| usage("auto-projects <root> [--psd-dir dir] [--project-dir dir] [--clips-folder name] [--watch] [--interval seconds]"));
-    let opts = auto_projects::Options {
+    let root = a.pos(1).or_else(|| a.opt("--root")).unwrap_or_else(|| usage("auto-projects <root> [--project-dir dir] [--clips-folder name]"));
+    let opts = filmcraft_engine::auto_projects::Options {
         root: std::path::PathBuf::from(root),
         clips_folder: a.opt("--clips-folder").unwrap_or("Video Clips").to_string(),
-        thumbnail: (1920, 1080, 300.0),
-        psd_dir: a.opt("--psd-dir").map(std::path::PathBuf::from),
         project_dir: a.opt("--project-dir").map(std::path::PathBuf::from),
-        watch: a.flag("--watch"),
-        interval: std::time::Duration::from_secs(a.opt("--interval").and_then(|v| v.parse().ok()).unwrap_or(10).max(1)),
     };
-    if let Err(e) = auto_projects::run(&opts) {
-        fail(e);
+    match filmcraft_engine::auto_projects::run(&opts) {
+        Ok(log) => log.iter().for_each(|l| outln!("{l}")),
+        Err(e) => fail(e),
     }
 }
 
