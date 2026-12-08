@@ -1,11 +1,11 @@
 //! Auto projects (FilmCraft Pro): each new video folder gets a FilmCraft project, made when
-//! FilmCraft opens (nothing runs in the background).
+//! FilmCraft opens (nothing runs in the background). Off until a channel folder is set.
 //!
-//! Under `<root>/<channel>/<clips folder>/` (by default `Video Clips`), the section folders whose
-//! names contain "Long Form" or "Shorts" (`1) Long Form`, `2) Shorts`) hold one folder per video.
-//! Other sections (`3) Video Frames`) and, inside a section, folders whose names contain
-//! "Finished" (`1) Finished Long Form`: done videos, filed by hand) are never looked into. Only
-//! video folders that appear after the first run are set up: the first run notes the ones already
+//! Under `<channel folder>/<channel>/<clips folder>/` (the clips folder level is left out when its
+//! name is empty), the section folders whose names contain one of the *section filters*
+//! (comma-separated, any case; empty: every section) hold one folder per video. Inside a section,
+//! folders whose names contain the *skip filter* are left alone (empty: none). Only video
+//! folders that appear after the first run are set up: the first run notes the ones already
 //! there and makes nothing.
 //!
 //! A new video folder gets `<project dir>/<name>.fcproj` (the video folder itself without a
@@ -14,8 +14,8 @@
 //! and rate (vertical footage gets a vertical sequence), and the folder watched
 //! ([`crate::watch_folders`]) so later footage comes in when the project is opened.
 //!
-//! What was made is recorded in `<root>/.filmcraft-pro-autosetup.json`, so a project you delete
-//! or rename is not made again. Nothing that already exists is overwritten.
+//! What was made is recorded in `<channel folder>/.filmcraft-pro-autosetup.json`, so a project
+//! you delete or rename is not made again. Nothing that already exists is overwritten.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -29,35 +29,50 @@ const STATE_FILE: &str = ".filmcraft-pro-autosetup.json";
 pub struct Options {
     pub root: PathBuf,
     pub clips_folder: String,
+    /// Section name filters (lowercase); empty: every section.
+    pub sections: Vec<String>,
+    /// Video folders whose name contains this (lowercase) are skipped; empty: none.
+    pub skip: String,
     /// Where FilmCraft projects go; `None`: in the video folder.
     pub project_dir: Option<PathBuf>,
 }
 
 /// Settings ▸ Auto Projects (FilmCraft Pro).
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct AutoProjectPrefs {
     pub enabled: bool,
-    /// The folder holding one folder per channel.
-    pub root: String,
+    /// The folders that each hold one folder per channel.
+    pub roots: Vec<String>,
+    /// The folder inside a channel that holds the sections; empty: the channel itself.
     pub clips_folder: String,
+    /// Comma-separated section name filters; empty: all sections.
+    pub sections: String,
+    /// Video folders whose name contains this are skipped; empty: none.
+    pub skip: String,
     /// Where new projects go; empty: in the video folder.
     pub project_dir: String,
 }
 
-impl Default for AutoProjectPrefs {
-    fn default() -> Self {
-        Self { enabled: true, root: r"D:\Channels".into(), clips_folder: "Video Clips".into(), project_dir: r"D:\Project Folders\Premiere".into() }
-    }
-}
-
 impl AutoProjectPrefs {
-    pub fn options(&self) -> Option<Options> {
-        (self.enabled && !self.root.trim().is_empty()).then(|| Options {
-            root: self.root.trim().into(),
-            clips_folder: self.clips_folder.clone(),
-            project_dir: Some(self.project_dir.trim()).filter(|d| !d.is_empty()).map(PathBuf::from),
-        })
+    /// One [`Options`] for each channel folder that is set.
+    pub fn options(&self) -> Vec<Options> {
+        if !self.enabled {
+            return Vec::new();
+        }
+        let sections: Vec<String> = self.sections.split(',').map(|s| s.trim().to_lowercase()).filter(|s| !s.is_empty()).collect();
+        self.roots
+            .iter()
+            .map(|r| r.trim())
+            .filter(|r| !r.is_empty())
+            .map(|root| Options {
+                root: root.into(),
+                clips_folder: self.clips_folder.trim().to_string(),
+                sections: sections.clone(),
+                skip: self.skip.trim().to_lowercase(),
+                project_dir: Some(self.project_dir.trim()).filter(|d| !d.is_empty()).map(PathBuf::from),
+            })
+            .collect()
     }
 }
 
@@ -100,26 +115,21 @@ fn subfolders(dir: &Path) -> Vec<PathBuf> {
     out
 }
 
-/// Section folders whose videos are set up (matched case-insensitively within the name).
-const SECTIONS: &[&str] = &["long form", "shorts"];
-/// Folders inside a section that are never set up: the finished videos.
-const SKIPPED: &str = "finished";
-
 fn name_has(p: &Path, needle: &str) -> bool {
     p.file_name().is_some_and(|n| n.to_string_lossy().to_lowercase().contains(needle))
 }
 
-/// Every video folder: `<root>/<channel>/<clips folder>/<Long Form or Shorts section>/<video>`,
-/// leaving out the Finished folders.
+/// Every video folder: `<root>/<channel>/<clips folder>/<section>/<video>` for the sections and
+/// skip filter of `opts`.
 fn video_folders(opts: &Options) -> Vec<PathBuf> {
     subfolders(&opts.root)
         .into_iter()
-        .map(|channel| channel.join(&opts.clips_folder))
+        .map(|channel| if opts.clips_folder.is_empty() { channel } else { channel.join(&opts.clips_folder) })
         .filter(|c| c.is_dir())
         .flat_map(|c| subfolders(&c))
-        .filter(|section| SECTIONS.iter().any(|s| name_has(section, s)))
+        .filter(|section| opts.sections.is_empty() || opts.sections.iter().any(|s| name_has(section, s)))
         .flat_map(|section| subfolders(&section))
-        .filter(|video| !name_has(video, SKIPPED))
+        .filter(|video| opts.skip.is_empty() || !name_has(video, &opts.skip))
         .collect()
 }
 
@@ -230,7 +240,13 @@ mod tests {
     use super::*;
 
     fn opts(root: &Path) -> Options {
-        Options { root: root.into(), clips_folder: "Video Clips".into(), project_dir: None }
+        Options {
+            root: root.into(),
+            clips_folder: "Video Clips".into(),
+            sections: vec!["long form".into(), "shorts".into()],
+            skip: "finished".into(),
+            project_dir: None,
+        }
     }
 
     /// A file that looks long finished copying.

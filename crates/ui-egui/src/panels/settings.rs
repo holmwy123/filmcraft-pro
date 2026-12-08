@@ -829,6 +829,49 @@ fn custom(app: &mut FilmcraftApp, ui: &mut Ui, d: &mut SettingsDraft, name: &str
                 ),
             );
         }
+        "autoProjectFolders" => {
+            let mut roots: Vec<String> =
+                get(&d.values, "autoProjects.roots").as_array().map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect()).unwrap_or_default();
+            let mut remove = None;
+            let mut changed = false;
+            for i in 0..roots.len() {
+                ui.horizontal(|ui| {
+                    let label = tl!("Channel folder");
+                    let r = crate::widgets::accessible_name(ui.add(egui::TextEdit::singleline(&mut roots[i]).desired_width(300.0)), label);
+                    app.auto.add(&format!("settings.autoProjects.roots.{i}"), r.rect, label);
+                    changed |= r.changed();
+                    let b = ui.button(tl!("Browse…"));
+                    app.auto.add(&format!("settings.autoProjects.roots.{i}.browse"), b.rect, "Browse…");
+                    if b.clicked() {
+                        app.pick_ui(FileDialog::Folder { at: None }, move |app, paths| {
+                            if let (Some(dir), Some(d)) = (paths.into_iter().next(), app.ui.settings.as_mut())
+                                && let Some(slot) = d.values.pointer_mut(&ptr("autoProjects.roots")).and_then(Value::as_array_mut).and_then(|a| a.get_mut(i))
+                            {
+                                *slot = json!(dir);
+                            }
+                        });
+                    }
+                    let x = ui.button(tl!("Remove"));
+                    app.auto.add(&format!("settings.autoProjects.roots.{i}.remove"), x.rect, "Remove");
+                    if x.clicked() {
+                        remove = Some(i);
+                    }
+                });
+            }
+            if let Some(i) = remove {
+                roots.remove(i);
+                changed = true;
+            }
+            let add = ui.button(tl!("Add channel folder"));
+            app.auto.add("settings.autoProjects.roots.add", add.rect, "Add channel folder");
+            if add.clicked() {
+                roots.push(String::new());
+                changed = true;
+            }
+            if changed {
+                put(&mut d.values, "autoProjects.roots", json!(roots));
+            }
+        }
         "agents" => agents_page(app, ui, d),
         "appearanceModes" => appearance_modes(app, ui, d),
         "labelPresets" => label_presets(app, ui, d),

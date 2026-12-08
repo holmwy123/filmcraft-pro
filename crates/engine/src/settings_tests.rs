@@ -123,7 +123,7 @@ fn import_png(s: &mut Session, dir: &Path, name: &str, w: u32, h: u32) -> ItemId
 }
 
 #[test]
-fn categories_follow_premiere_order() {
+fn categories_follow_the_documented_order() {
     let ids: Vec<&str> = settings::categories().iter().map(|c| c.id).collect();
     assert_eq!(
         ids,
@@ -136,6 +136,7 @@ fn categories_follow_premiere_order() {
             "color",
             "graphics",
             "labels",
+            "autoProjects",
             "media",
             "mediaAnalysis",
             "mediaCache",

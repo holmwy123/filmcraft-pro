@@ -73,13 +73,24 @@ impl FilmcraftApp {
             None => {
                 let slot: Slot = Default::default();
                 ctx.data_mut(|d| d.insert_temp(key, slot.clone()));
-                let Some(opts) = self.session.prefs.auto_projects.options() else { return };
-                if !opts.root.is_dir() {
+                let opts: Vec<_> = self.session.prefs.auto_projects.options().into_iter().filter(|o| o.root.is_dir()).collect();
+                if opts.is_empty() {
                     return;
                 }
                 let ctx = ctx.clone();
                 let spawned = std::thread::Builder::new().name("auto-projects".into()).spawn(move || {
-                    let r = filmcraft_engine::auto_projects::run(&opts);
+                    let mut log = Vec::new();
+                    let mut error = None;
+                    for o in &opts {
+                        match filmcraft_engine::auto_projects::run(o) {
+                            Ok(l) => log.extend(l),
+                            Err(e) => error = Some(e),
+                        }
+                    }
+                    let r = match error {
+                        Some(e) if log.is_empty() => Err(e),
+                        _ => Ok(log),
+                    };
                     if let Ok(mut s) = slot.lock() {
                         *s = Some(r);
                     }

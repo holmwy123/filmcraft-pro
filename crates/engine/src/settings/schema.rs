@@ -438,6 +438,21 @@ pub(super) static CATEGORIES: &[Category] = &[
         ],
     },
     Category {
+        id: "autoProjects",
+        title: "Auto Projects",
+        rows: &[
+            b("autoProjects.enabled", "Make a project for each new video folder", true),
+            Row::Note(
+                "Add the folders that hold one folder per channel. Nothing is made until one is added; the first time a folder is seen, the video folders already in it are skipped.",
+            ),
+            Row::Custom("autoProjectFolders"),
+            f("autoProjects.clipsFolder", "Folder inside each channel (empty: the channel itself)", Kind::Text, true),
+            f("autoProjects.sections", "Only sections whose name contains (comma-separated; empty: all)", Kind::Text, true),
+            f("autoProjects.skip", "Skip video folders whose name contains (empty: none)", Kind::Text, true),
+            f("autoProjects.projectDir", "Project folder (empty: in the video folder)", Kind::Path, true),
+        ],
+    },
+    Category {
         id: "media",
         title: "Media",
         rows: &[

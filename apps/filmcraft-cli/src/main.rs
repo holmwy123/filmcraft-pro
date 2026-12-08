@@ -375,10 +375,15 @@ async fn cli() {
 }
 /// FilmCraft Pro: `auto-projects` (see `filmcraft_engine::auto_projects`; FilmCraft runs it on open).
 fn cli_auto_projects(a: &Args) {
-    let root = a.pos(1).or_else(|| a.opt("--root")).unwrap_or_else(|| usage("auto-projects <root> [--project-dir dir] [--clips-folder name]"));
+    let root = a
+        .pos(1)
+        .or_else(|| a.opt("--root"))
+        .unwrap_or_else(|| usage("auto-projects <root> [--project-dir dir] [--clips-folder name] [--sections a,b] [--skip text]"));
     let opts = filmcraft_engine::auto_projects::Options {
         root: std::path::PathBuf::from(root),
-        clips_folder: a.opt("--clips-folder").unwrap_or("Video Clips").to_string(),
+        clips_folder: a.opt("--clips-folder").unwrap_or("").to_string(),
+        sections: a.opt("--sections").unwrap_or("").split(',').map(|s| s.trim().to_lowercase()).filter(|s| !s.is_empty()).collect(),
+        skip: a.opt("--skip").unwrap_or("").trim().to_lowercase(),
         project_dir: a.opt("--project-dir").map(std::path::PathBuf::from),
     };
     match filmcraft_engine::auto_projects::run(&opts) {
