@@ -63,11 +63,11 @@ jobs:
           choco install innosetup -y --no-progress > /dev/null
           cat > installer.iss <<'ISS'
           [Setup]
-          AppName=FilmCraft
+          AppName=FilmCraft Pro
           AppVersion=build-${{ github.run_number }}
           AppId={{FilmCraft-Pro}
-          DefaultDirName={autopf}\FilmCraft
-          DefaultGroupName=FilmCraft
+          DefaultDirName={autopf}\FilmCraft Pro
+          DefaultGroupName=FilmCraft Pro
           PrivilegesRequired=lowest
           OutputDir=out
           OutputBaseFilename=filmcraft-build-${{ github.run_number }}-setup
@@ -77,12 +77,12 @@ jobs:
           [Files]
           Source: "dist\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion
           [Icons]
-          Name: "{group}\FilmCraft"; Filename: "{app}\filmcraft.exe"
-          Name: "{autodesktop}\FilmCraft"; Filename: "{app}\filmcraft.exe"; Tasks: desktopicon
+          Name: "{group}\FilmCraft Pro"; Filename: "{app}\filmcraft.exe"
+          Name: "{autodesktop}\FilmCraft Pro"; Filename: "{app}\filmcraft.exe"; Tasks: desktopicon
           [Tasks]
           Name: "desktopicon"; Description: "Create a desktop shortcut"
           [Run]
-          Filename: "{app}\filmcraft.exe"; Description: "Start FilmCraft"; Flags: nowait postinstall skipifsilent
+          Filename: "{app}\filmcraft.exe"; Description: "Start FilmCraft Pro"; Flags: nowait postinstall skipifsilent
           ISS
           sed -i 's/^          //' installer.iss
           "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" installer.iss
