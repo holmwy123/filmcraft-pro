@@ -5,7 +5,7 @@
 # builds everything once. Later runs only rebuild what changed (usually a few minutes).
 param([switch]$Release, [switch]$NoRun)
 $ErrorActionPreference = 'Stop'
-$App = 'filmcraft'; $Pkg = 'filmcraft'; $Features = 'filmcraft/whisper,filmcraft/neural-voices,filmcraft/ai-masks'
+$Title = 'FilmCraft Pro'; $App = 'filmcraft'; $Pkg = 'filmcraft'; $Features = 'filmcraft/whisper,filmcraft/neural-voices,filmcraft/ai-masks'
 
 function Have($c) { [bool](Get-Command $c -ErrorAction SilentlyContinue) }
 function Refresh-Path { $env:Path = [Environment]::GetEnvironmentVariable('Path','Machine') + ';' + [Environment]::GetEnvironmentVariable('Path','User') + ";$env:USERPROFILE\.cargo\bin" }
@@ -34,7 +34,7 @@ if ($LASTEXITCODE -ne 0) { throw 'The build failed. Copy the last lines above an
 $exe = Join-Path (Get-Location) ("target\" + $(if ($Release) { 'release' } else { 'debug' }) + "\$App.exe")
 Write-Host "Built: $exe"
 # A desktop shortcut to the build you just made, so you can start it without a terminal.
-$lnk = Join-Path ([Environment]::GetFolderPath('Desktop')) "$App (local build).lnk"
+$lnk = Join-Path ([Environment]::GetFolderPath('Desktop')) "$Title.lnk"
 $sc = (New-Object -ComObject WScript.Shell).CreateShortcut($lnk)
 $sc.TargetPath = $exe; $sc.WorkingDirectory = Split-Path $exe; $sc.Save()
 Write-Host "Desktop shortcut: $lnk"
