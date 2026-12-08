@@ -603,6 +603,12 @@ pub struct UiState {
     /// Free-draw (pen) mask being placed on the Program monitor (Effect Controls ▸ pen icon).
     #[serde(default)]
     pub mask_pen: Option<MaskPenDraft>,
+    /// FilmCraft Pro: the Select Object tool (AI masks) is on for this clip and effect.
+    #[serde(skip)]
+    pub ai_mask_tool: Option<AiMaskTool>,
+    /// FilmCraft Pro: asking whether to download an AI model.
+    #[serde(skip)]
+    pub model_prompt: Option<ModelPrompt>,
     /// Effect presets: the preset being renamed / the Save Preset dialog (open when Some).
     #[serde(default)]
     pub save_preset: Option<SavePresetDraft>,
@@ -1091,6 +1097,8 @@ impl Default for UiState {
             make_offline: None,
             color_dialog: None,
             mask_pen: None,
+            ai_mask_tool: None,
+            model_prompt: None,
             save_preset: None,
             audio_fx_editors: Vec::new(),
             sync_dialog: None,
@@ -1111,4 +1119,21 @@ impl Default for UiState {
             cinema_prev_focus: None,
         }
     }
+}
+
+/// FilmCraft Pro: Effect Controls ▸ Select Object: clicks in the Program monitor make or refine
+/// an AI mask on this clip's effect.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AiMaskTool {
+    pub clip: u64,
+    pub effect: usize,
+}
+
+/// FilmCraft Pro: a model download waiting for a yes: what it is, and the command that fetches it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ModelPrompt {
+    pub title: String,
+    pub detail: String,
+    pub command: String,
+    pub params: serde_json::Value,
 }

@@ -13,6 +13,7 @@ pub mod contour;
 mod decoder;
 mod hiera;
 mod memory;
+pub mod models;
 mod nn;
 mod prompt;
 mod sam;
@@ -20,9 +21,36 @@ mod tracker;
 mod weights;
 
 pub use burn::tensor::Device;
-pub use sam::{Config, Embedding, Point, Prediction, Sam2};
+pub use sam::{Config, Embedding, Point, Prediction, Sam2, logit_field};
 pub use tracker::{Tracked, Tracker};
 pub use weights::Weights;
+
+/// The device to run on: the most powerful GPU (feature `gpu`) when one works, else the CPU
+/// (feature `cpu`). Returns the device and what it is, for the user.
+pub fn pick_device(prefer_gpu: bool) -> Option<(Device, &'static str)> {
+    #[cfg(feature = "gpu")]
+    if prefer_gpu {
+        // a machine without a usable GPU fails on first use: try a small sum first
+        let gpu = std::panic::catch_unwind(|| {
+            let d = Device::wgpu(burn::tensor::DeviceKind::DefaultDevice);
+            let t = burn::tensor::Tensor::<1>::from_floats([1.0, 2.0], &d);
+            let v: f32 = t.sum().into_scalar();
+            (v == 3.0).then_some(d)
+        });
+        if let Ok(Some(d)) = gpu {
+            return Some((d, "GPU"));
+        }
+    }
+    let _ = prefer_gpu;
+    #[cfg(feature = "cpu")]
+    {
+        Some((Device::flex(), "CPU"))
+    }
+    #[cfg(not(feature = "cpu"))]
+    {
+        None
+    }
+}
 
 /// What can go wrong loading or running the model.
 #[derive(Debug, thiserror::Error)]

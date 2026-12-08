@@ -195,6 +195,7 @@ SHA-256 (`crates/speech/src/models.rs`, `docs/transcripts.md`).
 
 | Asset | Author | Source | Licence |
 |---|---|---|---|
+| SAM 2.1 Tiny / Small / Base+ / Large segmentation weights (`sam2.1_hiera_{tiny,small,base_plus,large}.pt`), FilmCraft Pro AI masks | Meta Platforms, Inc. and affiliates | `https://dl.fbaipublicfiles.com/segment_anything_2/092824/` (released with `https://github.com/facebookresearch/sam2`); downloaded after the user confirms, into `<data dir>/models/sam2/`, and checked by loading it as a SAM 2 checkpoint (no published checksum) | Apache-2.0 |
 | Whisper tiny / base / small speech-recognition weights (`model.safetensors`, `config.json`, `generation_config.json`, `tokenizer.json`) | OpenAI | `https://huggingface.co/openai/whisper-{tiny,base,small}` (revisions `169d4a43…`, `e37978b9…`, `973afd24…`); weights released with `https://github.com/openai/whisper` | MIT (weights and code, github.com/openai/whisper); the Hugging Face conversion is labelled Apache-2.0 |
 
 ## egui dependency fonts

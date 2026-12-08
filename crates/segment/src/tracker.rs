@@ -133,6 +133,8 @@ impl Tracker {
         let maskmem = sam.encode_memory(emb.raw.clone(), sam.upsample(masks.clone()), score, false);
         self.non_cond.insert(frame, FrameOut { masks: masks.clone(), obj_ptr: p.obj_ptr, obj_score: score, maskmem: Some(maskmem) });
         self.tracked.insert(frame, reverse);
+        // only the frames a next frame can attend to stay in (video) memory
+        self.non_cond.retain(|t, _| t.abs_diff(frame) < MAX_OBJ_PTRS);
         Some(Tracked { masks, obj_score: score })
     }
 

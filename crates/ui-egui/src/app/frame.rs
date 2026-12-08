@@ -39,6 +39,11 @@ impl FilmcraftApp {
 
     /// Once per opened project, bring the watched folders' new video and sound files in
     /// (`file.syncWatchFolders`). Nothing runs while the project stays open.
+    /// FilmCraft Pro: free the AI mask model once it has gone unused for a while.
+    pub(super) fn tick_ai(&mut self) {
+        filmcraft_engine::ai_masks::tick(&self.session);
+    }
+
     pub(super) fn tick_watch_folders(&mut self, ctx: &egui::Context) {
         if self.session.project.watch_folders.is_empty() {
             return;
@@ -142,6 +147,7 @@ impl FilmcraftApp {
         // the Timeline has had its chance to place a file drop this frame; anything left stays a bin import
         self.pending_timeline_drop = None;
         panels::dialogs::show(self, &ctx);
+        panels::masks::model_prompt_window(self, &ctx);
         panels::file_dialogs::show_overwrite(self, &ctx);
         updates_ui::show(self, ui);
         if !self.ui.show_status_bar {

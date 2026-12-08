@@ -15,6 +15,8 @@ default = []
 gpu = ["burn/wgpu"]
 # Run on the CPU (also what the tests use).
 cpu = ["burn/flex"]
+# Download the released checkpoints over HTTPS (pure-Rust TLS).
+download = ["dep:ureq", "dep:rustls", "dep:rustls-rustcrypto"]
 
 [dependencies]
 burn = { version = "0.22.1", default-features = false, features = ["std"] }
@@ -22,6 +24,9 @@ safetensors = "0.6"
 # The released SAM 2.1 checkpoints are PyTorch `.pt` files (burn project, MIT OR Apache-2.0).
 pytorch-reader = "0.22.1"
 thiserror = { workspace = true }
+ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "platform-verifier"], optional = true }
+rustls = { version = "0.23", default-features = false, optional = true }
+rustls-rustcrypto = { version = "0.0.2-alpha", optional = true }
 
 [dev-dependencies]
 burn = { version = "0.22.1", default-features = false, features = ["std", "flex"] }

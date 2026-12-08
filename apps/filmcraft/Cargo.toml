@@ -16,6 +16,8 @@ default = []
 whisper = ["filmcraft-engine/whisper", "filmcraft-engine/speech-download"]
 # Natural Text to Speech voices (Kokoro-82M on the CPU, downloaded on first use).
 neural-voices = ["filmcraft-engine/neural-voices"]
+# FilmCraft Pro AI masks (Select Object): SAM 2.1 on the GPU, downloaded on first use.
+ai-masks = ["filmcraft-engine/ai-masks"]
 
 [dependencies]
 craft-control-protocol = { workspace = true }

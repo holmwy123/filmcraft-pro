@@ -17,6 +17,8 @@ whisper = ["filmcraft-speech/whisper"]
 speech-download = ["filmcraft-speech/download"]
 # Natural voices for Text to Speech: Kokoro-82M on candle (CPU) and their download.
 neural-voices = ["filmcraft-tts/kokoro", "speech-download"]
+# FilmCraft Pro AI masks: SAM 2.1 on the GPU (wgpu) with a CPU fallback, and its download.
+ai-masks = ["dep:filmcraft-segment", "filmcraft-segment/gpu", "filmcraft-segment/cpu", "filmcraft-segment/download"]
 
 [dependencies]
 filmcraft-time = { workspace = true }
@@ -27,6 +29,7 @@ filmcraft-media = { workspace = true }
 craft-media = { workspace = true, features = ["mxf"] }
 filmcraft-codecs = { workspace = true }
 filmcraft-project = { workspace = true }
+filmcraft-segment = { workspace = true, optional = true }
 filmcraft-edit = { workspace = true }
 filmcraft-render = { workspace = true }
 filmcraft-scopes = { workspace = true }

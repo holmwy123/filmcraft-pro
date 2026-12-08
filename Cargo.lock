@@ -5080,6 +5080,7 @@ dependencies = [
  "filmcraft-project",
  "filmcraft-render",
  "filmcraft-scopes",
+ "filmcraft-segment",
  "filmcraft-speech",
  "filmcraft-testkit",
  "filmcraft-text",
@@ -5352,8 +5353,11 @@ version = "0.21.1"
 dependencies = [
  "burn",
  "pytorch-reader",
+ "rustls",
+ "rustls-rustcrypto",
  "safetensors 0.6.2",
  "thiserror 2.0.21",
+ "ureq 3.5.0",
 ]
 
 [[package]]

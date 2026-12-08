@@ -422,6 +422,25 @@ pub struct Mask {
     pub mode: MaskMode,
     #[serde(default)]
     pub track_method: TrackMethod,
+    /// FilmCraft Pro: an AI mask (the clicks it was made from; its outline is the path).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ai: Option<AiMask>,
+}
+
+/// The clicks an AI mask was made from, by media time (clip pixels), and the model that made it.
+/// Its outlines are the mask's path keyframes; the clicks let it be tracked again.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct AiMask {
+    pub model: String,
+    pub clicks: std::collections::BTreeMap<i64, Vec<AiClick>>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AiClick {
+    pub x: f64,
+    pub y: f64,
+    /// Adds to the mask (else takes away).
+    pub add: bool,
 }
 
 /// Mask parameter ids (keyframe commands address them with `"mask": n`).
@@ -438,6 +457,7 @@ impl Mask {
             inverted: false,
             mode: MaskMode::Add,
             track_method: TrackMethod::default(),
+            ai: None,
         }
     }
     pub fn param(&self, id: &str) -> Option<&Param> {

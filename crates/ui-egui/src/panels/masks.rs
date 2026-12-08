@@ -49,10 +49,12 @@ pub(crate) fn effect_rows(
     let (r, _) = ui.allocate_exact_size(vec2(body.width(), ROW_H), Sense::hover());
     crate::panels::effect_controls::row_line(ui, r, lane, &t);
     let pen_on = app.ui.mask_pen.as_ref().is_some_and(|p| p.clip == clip.0 && p.effect == idx);
+    let ai_on = app.ui.ai_mask_tool == Some(crate::state::AiMaskTool { clip: clip.0, effect: idx });
     for (i, (icon, kind, tip)) in [
         (Icon::Ellipse, "ellipse", tl!("Create ellipse mask")),
         (Icon::Rectangle, "polygon", tl!("Create 4-point polygon mask")),
         (Icon::Pen, "pen", tl!("Free draw bezier")),
+        (Icon::Sparkle, "ai", tl!("Select object (AI mask): click it in the Program monitor")),
     ]
     .into_iter()
     .enumerate()
@@ -62,11 +64,13 @@ pub(crate) fn effect_rows(
         if resp.hovered() {
             ui.painter().rect_filled(br, 3.0, t.hover);
         }
-        let on = kind == "pen" && pen_on;
+        let on = (kind == "pen" && pen_on) || (kind == "ai" && ai_on);
         icons::paint(ui.painter(), br.shrink(3.0), icon, if on { t.accent } else { t.icon });
         app.auto.add(&format!("effectControls.{}.mask.{kind}", e.effect), br, tip);
         if resp.clicked() {
-            if kind == "pen" {
+            if kind == "ai" {
+                toggle_ai_tool(app, clip, idx, ai_on);
+            } else if kind == "pen" {
                 app.ui.mask_pen = if on { None } else { Some(crate::state::MaskPenDraft { clip: clip.0, effect: idx, points: vec![] }) };
                 if !on {
                     app.ui.status =
@@ -235,6 +239,10 @@ fn inside(pts: &[Vec2], p: Vec2) -> bool {
 pub fn monitor_overlay(app: &mut FilmcraftApp, ui: &mut egui::Ui, pic: Rect, frame: (u32, u32)) {
     if app.ui.mask_pen.is_some() {
         pen_overlay(app, ui, pic, frame);
+        return;
+    }
+    if app.ui.ai_mask_tool.is_some() {
+        ai_overlay(app, ui, pic, frame);
         return;
     }
     let Some(sel) = app.session.state.selected_mask else { return };
@@ -750,6 +758,140 @@ fn roundness_handle(
 }
 
 /// Draft vertices → a mask path.
+/// FilmCraft Pro: Select Object on or off for a clip's effect. Turning it on first checks the AI
+/// model is downloaded, and asks to download it when it isn't.
+pub(crate) fn toggle_ai_tool(app: &mut FilmcraftApp, clip: ClipId, effect: usize, on: bool) {
+    if on {
+        app.ui.ai_mask_tool = None;
+        return;
+    }
+    let models = app.session.execute("ai.models", json!({})).unwrap_or_default();
+    if models["available"] != json!(true) {
+        app.ui.status = models["reason"].as_str().unwrap_or("AI masks are not in this build").to_string();
+        return;
+    }
+    let selected = models["selected"].as_str().unwrap_or_default().to_string();
+    let entry = models["models"].as_array().and_then(|v| v.iter().find(|m| m["id"] == json!(selected))).cloned().unwrap_or_default();
+    if entry["installed"] != json!(true) {
+        app.ui.model_prompt = Some(crate::state::ModelPrompt {
+            title: tl!("Download the AI mask model?").into(),
+            detail: tlf!(
+                "{name} (about {mb} MB) is downloaded once from Meta ({url}), licensed Apache-2.0, and kept in FilmCraft's data folder. Select Object needs it.",
+                name = entry["name"].as_str().unwrap_or(&selected),
+                mb = entry["approxMb"].as_u64().unwrap_or(0),
+                url = entry["source"].as_str().unwrap_or_default()
+            ),
+            command: "ai.downloadModel".into(),
+            params: json!({"model": selected}),
+        });
+        return;
+    }
+    app.ui.mask_pen = None;
+    app.ui.ai_mask_tool = Some(crate::state::AiMaskTool { clip: clip.0, effect });
+    app.ui.status = tl!("Click the object in the Program monitor (Alt-click takes away); Esc when done").into();
+}
+
+/// FilmCraft Pro: the Select Object tool on the Program monitor. A click adds the object under
+/// it to the selected AI mask (a new one when none is selected), Alt-click takes away; the mask's
+/// outlines are drawn as they come back.
+fn ai_overlay(app: &mut FilmcraftApp, ui: &mut egui::Ui, pic: Rect, frame: (u32, u32)) {
+    let Some(tool) = app.ui.ai_mask_tool else { return };
+    if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+        app.ui.ai_mask_tool = None;
+        app.ui.status.clear();
+        return;
+    }
+    let ph = app.session.playhead();
+    let clip = ClipId(tool.clip);
+    let Some(it) = app.session.active_sequence().and_then(|q| q.find_item(clip)).map(|(_, i)| i.clone()) else {
+        app.ui.ai_mask_tool = None;
+        return;
+    };
+    if ph < it.start || ph >= it.end() {
+        return;
+    }
+    let mt = it.effect_time_at(ph);
+    let Some(to_screen) = clip_to_screen(app, &it, mt, pic, frame) else { return };
+    let Some(to_clip) = to_screen.inverse() else { return };
+    let resp = ui.interact(pic, egui::Id::unique("ai-mask-tool"), Sense::click());
+    app.auto.add("program.aiMask", pic, "Select object");
+    if resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
+    }
+    // the selected AI mask on this effect, if any
+    let sel = app.session.state.selected_mask.filter(|m| m.clip == clip && m.effect == tool.effect);
+    let ai_mask = sel.and_then(|m| it.effects.get(m.effect).and_then(|e| e.masks.get(m.mask)).filter(|x| x.ai.is_some()).map(|_| m.mask));
+    if resp.clicked()
+        && let Some(p) = resp.interact_pointer_pos()
+    {
+        let c = to_clip.apply(Vec2::new(p.x as f64, p.y as f64));
+        let add = !ui.input(|i| i.modifiers.alt);
+        let mut params = json!({"clip": clip.0, "effect": tool.effect, "x": c.x, "y": c.y, "add": add});
+        match ai_mask {
+            Some(k) => params["mask"] = json!(k),
+            None => params["new"] = json!(true),
+        }
+        ui.ctx().set_cursor_icon(egui::CursorIcon::Progress);
+        match app.session.execute("masks.aiSelect", params) {
+            Ok(r) if r["found"] == json!(false) => app.ui.status = tl!("Nothing found there: click on the object itself").into(),
+            Ok(_) => {}
+            Err(e) => app.ui.status = e.to_string(),
+        }
+    }
+    // the mask's outlines
+    if let Some(k) = ai_mask
+        && let Some(m) = it.effects.get(tool.effect).and_then(|e| e.masks.get(k))
+    {
+        let path = m.path_at(mt);
+        let painter = ui.painter().with_clip_rect(pic);
+        let col = app.tokens.accent;
+        let draw = |pts: Vec<Vec2>| {
+            if pts.len() >= 3 {
+                painter.add(egui::Shape::closed_line(pts.iter().map(|v| sp(&to_screen, *v)).collect(), egui::Stroke::new(1.5, col)));
+            }
+        };
+        draw(path.flatten(0.5));
+        for o in &path.extra {
+            draw(o.clone());
+        }
+    }
+}
+
+/// FilmCraft Pro: the model download prompt, while one is open.
+pub fn model_prompt_window(app: &mut FilmcraftApp, ctx: &egui::Context) {
+    let Some(p) = app.ui.model_prompt.clone() else { return };
+    let mut close = false;
+    egui::Window::new(p.title.as_str())
+        .id(egui::Id::unique("model-prompt"))
+        .collapsible(false)
+        .resizable(false)
+        .default_pos(crate::widgets::dialog_center(ctx))
+        .show(ctx, |ui| {
+            ui.set_max_width(420.0);
+            ui.label(p.detail.as_str());
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                let go = ui.button(tl!("Download"));
+                app.auto.add_response("modelPrompt.download", &go, "Download");
+                if go.clicked() {
+                    match app.session.execute(&p.command, p.params.clone()) {
+                        Ok(_) => app.ui.status = tl!("Downloading the model; it's ready when the job finishes (Window ▸ Jobs)").into(),
+                        Err(e) => app.ui.status = e.to_string(),
+                    }
+                    close = true;
+                }
+                let no = ui.button(tl!("Cancel"));
+                app.auto.add_response("modelPrompt.cancel", &no, "Cancel");
+                if no.clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    close = true;
+                }
+            });
+        });
+    if close {
+        app.ui.model_prompt = None;
+    }
+}
+
 pub fn draft_path(points: &[[f64; 4]]) -> MaskPath {
     MaskPath {
         vertices: points.iter().map(|q| MaskVertex { p: Vec2::new(q[0], q[1]), t_in: Vec2::new(-q[2], -q[3]), t_out: Vec2::new(q[2], q[3]) }).collect(),
@@ -967,7 +1109,7 @@ pub fn path_value(app: &mut FilmcraftApp, ui: &mut egui::Ui, clip: ClipId, effec
                         p["frames"] = json!(n);
                     }
                     actions.push(("masks.select".into(), json!({"clip": clip.0, "effect": effect, "mask": k})));
-                    actions.push(("masks.track".into(), p));
+                    actions.push((if m.ai.is_some() { "masks.aiTrack" } else { "masks.track" }.into(), p));
                 }
             }
         }

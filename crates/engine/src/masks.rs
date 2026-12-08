@@ -129,7 +129,7 @@ pub fn path_to_json(p: &MaskPath) -> Value {
 }
 
 /// Resolve the target clip (and its source size in pixels).
-fn target_clip(s: &Session, p: &Value) -> Result<ClipId> {
+pub(crate) fn target_clip(s: &Session, p: &Value) -> Result<ClipId> {
     if let Some(c) = clip_p(p, "clip") {
         return Ok(c);
     }
@@ -145,7 +145,7 @@ fn target_clip(s: &Session, p: &Value) -> Result<ClipId> {
         .ok_or_else(|| bad("masks", "select a video clip (or pass `clip`)"))
 }
 
-fn effect_index(effects: &[EffectInstance], v: Option<&Value>, sel: Option<MaskSel>, clip: ClipId) -> Option<usize> {
+pub(crate) fn effect_index(effects: &[EffectInstance], v: Option<&Value>, sel: Option<MaskSel>, clip: ClipId) -> Option<usize> {
     match v {
         Some(Value::Number(n)) => n.as_u64().map(|n| n as usize).filter(|i| *i < effects.len()),
         Some(Value::String(id)) => effects.iter().position(|e| &e.effect == id),
@@ -608,6 +608,14 @@ pub struct PendingTrack {
     applied: usize,
     /// `Session::document_epoch` when the job started; a different value means the project was replaced.
     epoch: u64,
+    /// FilmCraft Pro: the keys hold (AI masks: each frame's own outline, no in-between).
+    pub(crate) hold: bool,
+}
+
+impl PendingTrack {
+    pub(crate) fn new(job: u64, target: MaskSel, seq: filmcraft_project::ItemId, keys: Arc<Mutex<Vec<(Tick, MaskPath)>>>, epoch: u64, hold: bool) -> Self {
+        Self { job, target, seq, keys, applied: 0, epoch, hold }
+    }
 }
 
 /// Longest side of the frames the tracker works on (speed; the result is in clip pixels).
@@ -727,7 +735,7 @@ fn track(s: &mut Session, p: &Value) -> Result<Value> {
     };
     let run = crate::export_tools::guard_job(job.progress.clone(), job.result.clone(), run);
     s.jobs.push(job);
-    s.mask_jobs.push(PendingTrack { job: id, target: MaskSel { clip, effect: ei, mask: mi }, seq: seq_id, keys, applied: 0, epoch: s.document_epoch });
+    s.mask_jobs.push(PendingTrack::new(id, MaskSel { clip, effect: ei, mask: mi }, seq_id, keys, s.document_epoch, false));
     let wait = crate::commands::bool_p(p, "wait").unwrap_or(false);
     if wait || cfg!(target_arch = "wasm32") {
         run();
@@ -778,13 +786,16 @@ pub fn poll(s: &mut Session) {
         if !new.is_empty() {
             let n_new = new.len();
             let pj = &s.mask_jobs[i];
-            let (target, seq_id, key) = (pj.target, pj.seq, format!("mask-track-{}", pj.job));
+            let (target, seq_id, key, hold) = (pj.target, pj.seq, format!("mask-track-{}", pj.job), pj.hold);
             let r = s.edit_merged("Track Mask", &key, move |pr, _| {
                 let q = pr.sequence_mut(seq_id).ok_or(EngineError::NoSequence)?;
                 let (_, it) = q.find_item_mut(target.clip).ok_or(filmcraft_edit::EditError::NoItem(target.clip))?;
                 let m = it.effects.get_mut(target.effect).and_then(|e| e.masks.get_mut(target.mask)).ok_or_else(|| bad("masks.track", "the mask is gone"))?;
                 for (t, path) in new {
                     m.path.put_keyframe(t, ParamValue::Path(path));
+                    if hold && let Ok(i) = m.path.keyframes.binary_search_by_key(&t, |k| k.time) {
+                        m.path.keyframes[i].interp = filmcraft_project::Interpolation::Hold;
+                    }
                 }
                 Ok(())
             });

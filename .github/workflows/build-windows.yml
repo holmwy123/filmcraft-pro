@@ -37,7 +37,7 @@ jobs:
           restore-keys: windows-release-
 
       - name: Build
-        run: cargo build --release --locked -p filmcraft -p filmcraft-cli --features filmcraft/whisper,filmcraft/neural-voices
+        run: cargo build --release --locked -p filmcraft -p filmcraft-cli --features filmcraft/whisper,filmcraft/neural-voices,filmcraft/ai-masks
 
       - name: Collect the app
         shell: bash

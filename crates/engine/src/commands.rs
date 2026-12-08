@@ -4331,6 +4331,7 @@ fn build() -> Vec<CommandSpec> {
     v.extend(crate::shortcuts::commands());
     v.extend(crate::watch_folders::commands());
     v.extend(crate::library::commands());
+    v.extend(crate::ai_masks::commands());
     v.extend(crate::relink::commands());
     v.extend(crate::proxies::commands());
     v.extend(crate::project_manager::commands());

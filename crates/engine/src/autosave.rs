@@ -204,6 +204,8 @@ pub struct Preferences {
     pub auto_projects: crate::auto_projects::AutoProjectPrefs,
     /// FilmCraft Pro: where library entries are kept.
     pub library: crate::library::LibraryPrefs,
+    /// FilmCraft Pro: AI masks (model, GPU, when to free it).
+    pub ai: crate::ai_masks::AiPrefs,
 }
 
 impl Default for Preferences {
@@ -234,6 +236,7 @@ impl Default for Preferences {
             integrations: Default::default(),
             auto_projects: Default::default(),
             library: Default::default(),
+            ai: Default::default(),
         }
     }
 }

@@ -334,6 +334,15 @@ fn stability(logits: &Tensor<4>) -> f32 {
     if outer > 0.0 { inner / outer } else { 1.0 }
 }
 
+/// Mask logits `[1, 1, g, g]` as a flat field `factor` times finer (bilinear), and its side:
+/// what [`crate::contour::outlines`] traces.
+pub fn logit_field(masks: Tensor<4>, factor: usize) -> (Vec<f32>, usize) {
+    let [_, _, g, _] = masks.dims();
+    let side = g * factor.max(1);
+    let up = if factor > 1 { resize_bilinear(masks, side, side) } else { masks };
+    (up.into_data().try_to_vec::<f32>().unwrap_or_default(), side)
+}
+
 /// PyTorch's bilinear resize (`align_corners=False`) of `[b, c, h, w]` to `oh × ow`, as two
 /// matrix products.
 pub(crate) fn resize_bilinear(x: Tensor<4>, oh: usize, ow: usize) -> Tensor<4> {
