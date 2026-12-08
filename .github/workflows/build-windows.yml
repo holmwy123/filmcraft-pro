@@ -55,6 +55,38 @@ jobs:
           path: dist/
           retention-days: 30
 
+      # A per-user installer (no admin rights): Start menu entry, uninstaller, and a folder the
+      # in-app updater can write to.
+      - name: Make the installer
+        shell: bash
+        run: |
+          choco install innosetup -y --no-progress > /dev/null
+          cat > installer.iss <<'ISS'
+          [Setup]
+          AppName=FilmCraft
+          AppVersion=build-${{ github.run_number }}
+          AppId={{FilmCraft-Pro}
+          DefaultDirName={autopf}\FilmCraft
+          DefaultGroupName=FilmCraft
+          PrivilegesRequired=lowest
+          OutputDir=out
+          OutputBaseFilename=filmcraft-build-${{ github.run_number }}-setup
+          Compression=lzma2
+          SolidCompression=yes
+          UninstallDisplayIcon={app}\filmcraft.exe
+          [Files]
+          Source: "dist\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion
+          [Icons]
+          Name: "{group}\FilmCraft"; Filename: "{app}\filmcraft.exe"
+          Name: "{autodesktop}\FilmCraft"; Filename: "{app}\filmcraft.exe"; Tasks: desktopicon
+          [Tasks]
+          Name: "desktopicon"; Description: "Create a desktop shortcut"
+          [Run]
+          Filename: "{app}\filmcraft.exe"; Description: "Start FilmCraft"; Flags: nowait postinstall skipifsilent
+          ISS
+          sed -i 's/^          //' installer.iss
+          "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" installer.iss
+
       # The app checks these releases once at start and offers the newest build (see the updater).
       - name: Publish a release
         shell: bash
@@ -63,7 +95,7 @@ jobs:
         run: |
           zip_name="filmcraft-build-${{ github.run_number }}-windows.zip"
           (cd dist && 7z a -tzip "../$zip_name" . > /dev/null)
-          gh release create "build-${{ github.run_number }}" "$zip_name" \
+          gh release create "build-${{ github.run_number }}" "$zip_name" "out/filmcraft-build-${{ github.run_number }}-setup.exe" \
             --repo "${{ github.repository }}" --target "${{ github.sha }}" --prerelease \
             --title "Build ${{ github.run_number }}" \
             --notes "$(git log -1 --format=%s%n%n%b)"
