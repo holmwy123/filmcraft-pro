@@ -1,0 +1,6 @@
+asset: crates/segment/tests/fixtures/gen_video_fixture.py
+title: Generator of the SAM 2 video tracking fixture
+author: FilmCraft contributors
+source: Original work. Synthetic frames (numpy seed 1) and the small random-weight SAM 2.1 of sam2_small_random.safetensors, run through Meta's SAM2VideoPredictor (https://github.com/facebookresearch/sam2, commit 2b90b9f5ceec, Apache-2.0) by gen_video_fixture.py; contains no released model weights
+license: MIT OR Apache-2.0
+added: 2026-12-07

@@ -11,13 +11,16 @@
 
 mod decoder;
 mod hiera;
+mod memory;
 mod nn;
 mod prompt;
 mod sam;
+mod tracker;
 mod weights;
 
 pub use burn::tensor::Device;
 pub use sam::{Config, Embedding, Point, Prediction, Sam2};
+pub use tracker::{Tracked, Tracker};
 pub use weights::Weights;
 
 /// What can go wrong loading or running the model.

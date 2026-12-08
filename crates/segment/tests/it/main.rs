@@ -49,7 +49,9 @@ fn image_features_match_the_reference() {
 
 #[test]
 fn clicks_give_the_reference_masks() {
-    let (sam, io, d) = small();
+    let (mut sam, io, d) = small();
+    // (this fixture comes from the model without the predictors' unstable-mask fallback)
+    sam.dynamic_multimask = false;
     let (shape, img) = io.raw_shape_values("image").unwrap();
     let emb = sam.encode_tensor(Tensor::<4>::from_data(TensorData::new(img.to_vec(), shape.clone()), &d));
     let pts = want(&io, "points");
@@ -61,5 +63,32 @@ fn clicks_give_the_reference_masks() {
         close(&format!("{tag}_ious"), values(p.iou), &want(&io, &format!("{tag}_ious")), 1e-3);
         close(&format!("{tag}_obj_score"), values(p.obj_score), &want(&io, &format!("{tag}_obj_score")), 1e-3);
         close(&format!("{tag}_obj_ptr"), values(p.obj_ptr), &want(&io, &format!("{tag}_obj_ptr")), 1e-3);
+    }
+}
+
+#[test]
+fn tracking_through_a_clip_matches_the_reference() {
+    use filmcraft_segment::{Embedding, Tracker};
+    let (sam, _, d) = small();
+    let io = Weights::from_safetensors(&fixture("sam2_small_video_io.safetensors")).unwrap();
+    let (shape, frames) = io.raw_shape_values("frames").unwrap();
+    let n = shape[0];
+    let per = frames.len() / n;
+    let embs: Vec<Embedding> =
+        (0..n).map(|i| sam.encode_tensor(Tensor::<4>::from_data(TensorData::new(frames[i * per..(i + 1) * per].to_vec(), [1, 3, 256, 256]), &d))).collect();
+    let mut embed = |f: usize| embs.get(f).cloned();
+    let mut t = Tracker::new(n);
+    let c = t.click(&sam, 2, &embs[2], &[Point { x: 120.0, y: 100.0, add: true }], true);
+    close("click", values(c.masks), &want(&io, "click_mask"), 1e-3);
+    let c = t.click(&sam, 2, &embs[2], &[Point { x: 60.0, y: 200.0, add: false }], false);
+    close("refined", values(c.masks), &want(&io, "refined_mask"), 1e-3);
+    for f in 2..n {
+        let r = t.track(&sam, f, &mut embed, false).unwrap();
+        // memories are kept in bfloat16, as in the reference: a little looser
+        close(&format!("fwd_{f}"), values(r.masks), &want(&io, &format!("fwd_{f}")), 1e-2);
+    }
+    for f in (0..=2).rev() {
+        let r = t.track(&sam, f, &mut embed, true).unwrap();
+        close(&format!("rev_{f}"), values(r.masks), &want(&io, &format!("rev_{f}")), 1e-2);
     }
 }

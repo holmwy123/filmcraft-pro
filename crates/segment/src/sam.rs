@@ -9,6 +9,8 @@ use burn::tensor::{Device, Tensor, TensorData};
 
 use crate::decoder::MaskDecoder;
 use crate::hiera::{ImageEncoder, TrunkConfig};
+use crate::memory::{MemoryAttention, MemoryEncoder, sine_pe_1d, sine_pe_2d};
+use crate::nn::Linear;
 use crate::nn::{Act, Mlp};
 use crate::prompt::PromptEncoder;
 use crate::weights::Weights;
@@ -91,6 +93,23 @@ pub struct Sam2 {
     no_obj_ptr: Tensor<2>,
     /// The position encoding of the stride-16 grid.
     dense_pe: Tensor<4>,
+    /// Video memory (absent from image-only checkpoints).
+    video: Option<Video>,
+    /// Single-mask answers fall back to the best alternative when unstable (the released
+    /// predictors' setting).
+    pub dynamic_multimask: bool,
+}
+
+struct Video {
+    attention: MemoryAttention,
+    encoder: MemoryEncoder,
+    tpos: Tensor<2>,
+    no_obj_spatial: Tensor<2>,
+    ptr_tpos_proj: Linear,
+    /// The stride-16 features' sine position encoding `[1, c, g, g]`.
+    vision_pos: Tensor<4>,
+    hidden: usize,
+    mem_dim: usize,
 }
 
 impl Sam2 {
@@ -101,7 +120,26 @@ impl Sam2 {
         let dense_pe = prompt.dense_pe(g, g, d);
         let nme: Tensor<2> = ws.tensor("no_mem_embed", d)?;
         let [_, c] = nme.dims();
+        let video = if ws.contains("memory_encoder.out_proj.weight") {
+            let mem_dim = ws.raw("memory_encoder.out_proj.weight")?.0[0];
+            Some(Video {
+                attention: MemoryAttention::load(ws, c, g, d)?,
+                encoder: MemoryEncoder::load(ws, g, d)?,
+                tpos: ws
+                    .tensor::<4>("maskmem_tpos_enc", d)?
+                    .reshape([0, mem_dim].map(|x| if x == 0 { ws.raw("maskmem_tpos_enc").map(|r| r.0[0]).unwrap_or(7) } else { x })),
+                no_obj_spatial: ws.tensor("no_obj_embed_spatial", d)?,
+                ptr_tpos_proj: Linear::load(ws, "obj_ptr_tpos_proj", d)?,
+                vision_pos: sine_pe_2d(c, g, g, d),
+                hidden: c,
+                mem_dim,
+            })
+        } else {
+            None
+        };
         Ok(Self {
+            video,
+            dynamic_multimask: true,
             encoder: ImageEncoder::load(ws, &config.trunk, d)?,
             decoder: MaskDecoder::load(ws, d)?,
             no_mem_embed: nme.reshape([1, c, 1, 1]),
@@ -112,6 +150,73 @@ impl Sam2 {
             config,
             device: device.clone(),
         })
+    }
+
+    pub fn has_video(&self) -> bool {
+        self.video.is_some()
+    }
+
+    pub(crate) fn no_mem_embed(&self) -> Tensor<4> {
+        self.no_mem_embed.clone()
+    }
+
+    pub(crate) fn num_maskmem(&self) -> usize {
+        self.video.as_ref().map_or(0, |v| v.tpos.dims()[0])
+    }
+
+    pub(crate) fn memory_pos(&self) -> Tensor<4> {
+        self.video.as_ref().map_or_else(|| self.no_mem_embed.clone(), |v| v.encoder.pos.clone())
+    }
+
+    /// The temporal position encoding of memory slot `i`, `[1, 1, mem]`.
+    pub(crate) fn maskmem_tpos(&self, i: usize) -> Tensor<3> {
+        match &self.video {
+            Some(v) => v.tpos.clone().narrow(0, i, 1).unsqueeze_dim(0),
+            None => Tensor::zeros([1, 1, 1], &self.device),
+        }
+    }
+
+    /// Object pointers `[p, c]` at temporal positions `pos` → memory tokens `[1, p·c/mem, mem]`
+    /// and their position encodings.
+    pub(crate) fn pointer_tokens(&self, ptrs: Tensor<2>, pos: &[f32]) -> (Tensor<3>, Tensor<3>) {
+        let Some(v) = &self.video else { return (Tensor::zeros([1, 0, 1], &self.device), Tensor::zeros([1, 0, 1], &self.device)) };
+        let [p, c] = ptrs.dims();
+        let split = c / v.mem_dim;
+        let tpos = v.ptr_tpos_proj.forward(sine_pe_1d(pos, v.hidden, &self.device)); // [p, mem]
+        let tokens = ptrs.reshape([1, p * split, v.mem_dim]);
+        let tpos = tpos.unsqueeze_dim::<3>(1).expand([p, split, v.mem_dim]).reshape([1, p * split, v.mem_dim]);
+        (tokens, tpos)
+    }
+
+    /// The frame's raw features attending to the memory: `[1, c, g, g]`.
+    pub(crate) fn attend_memory(&self, raw: Tensor<4>, memory: Tensor<3>, memory_pos: Tensor<3>, ptr_tokens: usize) -> Tensor<4> {
+        let Some(v) = &self.video else { return raw + self.no_mem_embed.clone() };
+        let [b, c, h, w] = raw.dims();
+        let flat = |t: Tensor<4>| t.reshape([b, c, h * w]).swap_dims(1, 2);
+        let out = v.attention.forward(flat(raw), flat(v.vision_pos.clone()), memory, memory_pos, ptr_tokens);
+        out.swap_dims(1, 2).reshape([b, c, h, w])
+    }
+
+    /// A frame's memory from its raw features and its mask logits at the model's input size.
+    /// Masks from clicks are binarised; tracked masks go through a sigmoid.
+    pub(crate) fn encode_memory(&self, raw: Tensor<4>, high_res: Tensor<4>, obj_score: f32, from_clicks: bool) -> Tensor<4> {
+        let Some(v) = &self.video else { return raw };
+        let m = if from_clicks { high_res.greater_elem(0.0).float() } else { burn::tensor::activation::sigmoid(high_res) };
+        let mem = v.encoder.forward(raw, m * 20.0 - 10.0);
+        let mem = if obj_score > 0.0 {
+            mem
+        } else {
+            let [b, c, h, w] = mem.dims();
+            mem + v.no_obj_spatial.clone().reshape([1, c, 1, 1]).expand([b, c, h, w])
+        };
+        // kept in bfloat16, as the reference stores memories
+        mem.cast(burn::tensor::DType::BF16).cast(burn::tensor::DType::F32)
+    }
+
+    /// Mask logits at quarter resolution → the model's input size (bilinear).
+    pub fn upsample(&self, low: Tensor<4>) -> Tensor<4> {
+        let s = self.config.image_size;
+        resize_bilinear(low, s, s)
     }
 
     pub fn device(&self) -> &Device {
@@ -203,8 +308,13 @@ impl Sam2 {
         let [_, n, mh, mw] = out.masks.dims();
         let gate = appearing.clone().reshape([1, 1, 1, 1]).expand([1, n, mh, mw]);
         let masks = out.masks.clone().mask_fill(gate.bool_not(), NO_OBJECT);
+        let unstable = !multimask && self.dynamic_multimask && stability(&out.masks.clone().narrow(1, 0, 1)) < 0.98;
         let (masks, iou, tokens) = if multimask {
             (masks.narrow(1, 1, 3), out.iou.narrow(1, 1, 3), out.mask_tokens.narrow(1, 1, 3))
+        } else if unstable {
+            // the single answer is unstable: the alternative with the best predicted IoU
+            let k = 1 + argmax_row(&out.iou.clone().narrow(1, 1, 3));
+            (masks.narrow(1, k, 1), out.iou.narrow(1, k, 1), out.mask_tokens.narrow(1, 0, 1))
         } else {
             (masks.narrow(1, 0, 1), out.iou.narrow(1, 0, 1), out.mask_tokens.narrow(1, 0, 1))
         };
@@ -214,6 +324,50 @@ impl Sam2 {
         let ptr = self.obj_ptr_proj.forward(token) * lambda.clone();
         let obj_ptr = ptr + (lambda.neg() + 1.0) * self.no_obj_ptr.clone();
         Prediction { masks, iou, best, obj_ptr, obj_score: out.obj_score }
+    }
+}
+
+/// The share of a mask's area that stays inside it when its threshold moves by ±0.05.
+fn stability(logits: &Tensor<4>) -> f32 {
+    let inner: f32 = logits.clone().greater_elem(0.05).float().sum().into_scalar();
+    let outer: f32 = logits.clone().greater_elem(-0.05).float().sum().into_scalar();
+    if outer > 0.0 { inner / outer } else { 1.0 }
+}
+
+/// PyTorch's bilinear resize (`align_corners=False`) of `[b, c, h, w]` to `oh × ow`, as two
+/// matrix products.
+pub(crate) fn resize_bilinear(x: Tensor<4>, oh: usize, ow: usize) -> Tensor<4> {
+    let [b, c, h, w] = x.dims();
+    let d = x.device();
+    let weights = |n_in: usize, n_out: usize| {
+        let mut m = vec![0f32; n_out * n_in];
+        for o in 0..n_out {
+            let src = ((o as f32 + 0.5) * n_in as f32 / n_out as f32 - 0.5).max(0.0);
+            let i0 = (src.floor() as usize).min(n_in - 1);
+            let i1 = (i0 + 1).min(n_in - 1);
+            let t = src - i0 as f32;
+            m[o * n_in + i0] += 1.0 - t;
+            m[o * n_in + i1] += t;
+        }
+        Tensor::<2>::from_data(TensorData::new(m, [n_out, n_in]), &d)
+    };
+    let (ry, rx) = (weights(h, oh), weights(w, ow));
+    // rows: [oh, h] · [b·c, h, w]
+    let x = x.reshape([b * c, h, w]);
+    let x = ry.unsqueeze_dim::<3>(0).expand([b * c, oh, h]).matmul(x);
+    let x = x.matmul(rx.transpose().unsqueeze_dim::<3>(0).expand([b * c, w, ow]));
+    x.reshape([b, c, oh, ow])
+}
+
+impl Prediction {
+    /// The best mask `[1, 1, s/4, s/4]`.
+    pub fn best_mask(&self) -> Tensor<4> {
+        self.masks.clone().narrow(1, self.best, 1)
+    }
+
+    /// The object score as a number (> 0: in the frame).
+    pub fn score(&self) -> f32 {
+        self.obj_score.clone().into_scalar::<f32>()
     }
 }
 
