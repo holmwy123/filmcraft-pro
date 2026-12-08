@@ -132,6 +132,19 @@ pub struct Project {
     /// that don't know it ignore it, which costs only the fallback.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub saved_media_paths: BTreeMap<ItemId, SavedMediaPaths>,
+    /// FilmCraft Pro: folders whose new video and sound files come into the project as they
+    /// appear (`file.syncWatchFolders`). Builds that don't know it ignore it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub watch_folders: Vec<WatchFolder>,
+}
+
+/// A watched folder and the files of it already brought in: a file taken out of the project
+/// again is not imported a second time.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct WatchFolder {
+    pub path: String,
+    #[serde(default)]
+    pub seen: std::collections::BTreeSet<String>,
 }
 
 /// The absolute paths a project file keeps beside a media item's relative ones
@@ -172,6 +185,7 @@ impl Project {
             narrations: BTreeMap::new(),
             notes: String::new(),
             saved_media_paths: BTreeMap::new(),
+            watch_folders: Vec::new(),
         }
     }
 

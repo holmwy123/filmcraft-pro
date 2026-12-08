@@ -25,7 +25,6 @@ use filmcraft_engine::Session;
 use serde_json::{Value, json};
 
 const VIDEO_EXT: &[&str] = &["mp4", "mov", "m4v", "mxf", "mts", "m2ts", "avi", "mkv", "webm"];
-const OTHER_MEDIA_EXT: &[&str] = &["wav", "mp3", "m4a", "aac", "aif", "aiff", "flac", "ogg", "png", "jpg", "jpeg", "tif", "tiff", "gif"];
 const STATE_FILE: &str = ".filmcraft-pro-autosetup.json";
 
 pub(crate) struct Options {
@@ -105,7 +104,7 @@ fn video_folders(opts: &Options) -> Vec<PathBuf> {
         .collect()
 }
 
-/// The folder's own media files (not its subfolders), sorted by name.
+/// The folder's own video and sound files (not its subfolders, never pictures), sorted by name.
 fn media_files(folder: &Path) -> Vec<PathBuf> {
     let mut out: Vec<PathBuf> = std::fs::read_dir(folder)
         .into_iter()
@@ -113,10 +112,7 @@ fn media_files(folder: &Path) -> Vec<PathBuf> {
         .flatten()
         .map(|e| e.path())
         .filter(|p| p.is_file() && !is_hidden(p))
-        .filter(|p| {
-            let e = ext_of(p);
-            VIDEO_EXT.contains(&e.as_str()) || OTHER_MEDIA_EXT.contains(&e.as_str())
-        })
+        .filter(|p| filmcraft_engine::watch_folders::MEDIA_EXT.contains(&ext_of(p).as_str()))
         .collect();
     out.sort();
     out
@@ -133,13 +129,15 @@ fn write_thumbnail(path: &Path, (w, h, dpi): (u32, u32, f64)) -> Result<(), Stri
 }
 
 /// A FilmCraft project for the folder: its media imported, and a sequence named `name` set up
-/// for the first video (frame size, frame rate, sample rate).
-fn write_project(path: &Path, name: &str, media: &[PathBuf]) -> Result<Value, String> {
+/// for the first video (frame size, frame rate, sample rate). The folder is watched, so files
+/// that land in it later come into the project while it is open in FilmCraft.
+fn write_project(path: &Path, name: &str, folder: &Path, media: &[PathBuf]) -> Result<Value, String> {
     let mut s = Session::default();
     let run = |s: &mut Session, id: &str, p: Value| s.execute(id, p).map_err(|e| format!("{id}: {e}"));
     run(&mut s, "file.newProject", json!({"name": name}))?;
     let paths: Vec<String> = media.iter().map(|p| p.to_string_lossy().into_owned()).collect();
     run(&mut s, "file.import", json!({"paths": paths}))?;
+    run(&mut s, "file.addWatchFolder", json!({"path": folder.to_string_lossy(), "seen": paths}))?;
     let first_video = media.iter().find(|p| VIDEO_EXT.contains(&ext_of(p).as_str())).and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned());
     let mut items: Vec<_> = s.project.items.values().filter_map(|i| i.as_media().map(|m| (i.name.clone(), m.clone()))).collect();
     items.sort_by(|a, b| a.0.cmp(&b.0));
@@ -204,7 +202,7 @@ fn scan(opts: &Options, state: &mut State, sizes: &mut BTreeMap<String, u64>, se
         if !stable {
             continue;
         }
-        match write_project(&project, &name, &media) {
+        match write_project(&project, &name, &folder, &media) {
             Ok(info) => {
                 log.push(json!({"made": project.to_string_lossy(), "sequence": info}));
                 state.project.insert(key);
@@ -327,5 +325,15 @@ mod tests {
         let first = scan(&o, &mut state, &mut sizes, false);
         assert!(first.iter().all(|l| !l["made"].as_str().is_some_and(|p| p.ends_with(".fcproj"))), "the first look only notes the size");
         assert!(sizes.values().next().is_some(), "the size is noted");
+    }
+
+    #[test]
+    fn pictures_in_the_video_folder_are_not_imported() {
+        let dir = tempfile::tempdir().unwrap();
+        for f in ["a.mp4", "voice.wav", "thumb.png", "Thumb Photo.JPG"] {
+            std::fs::write(dir.path().join(f), b"x").unwrap();
+        }
+        let names: Vec<_> = media_files(dir.path()).iter().filter_map(|p| p.file_name().map(|n| n.to_string_lossy().into_owned())).collect();
+        assert_eq!(names, ["a.mp4", "voice.wav"]);
     }
 }

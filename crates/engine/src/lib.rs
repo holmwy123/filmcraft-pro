@@ -67,6 +67,7 @@ pub mod transcript;
 pub mod transcript_cache;
 pub mod trim;
 pub mod voiceover;
+pub mod watch_folders;
 
 use std::sync::Arc;
 

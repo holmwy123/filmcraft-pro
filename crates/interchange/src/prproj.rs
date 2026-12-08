@@ -1228,7 +1228,7 @@ mod tests {
 
     /// A one-sequence project in the shape Premiere writes: V1 holds one clip of a 59.94 fps file,
     /// at 200 % speed, starting 1 s into the media, linked to its sound on A1, scaled to 150 %. The
-/// sound clip has no `Start`: Premiere leaves it out at 0.
+    /// sound clip has no `Start`: Premiere leaves it out at 0.
     const DOC: &str = r#"<?xml version="1.0" encoding="UTF-8" ?>
 <PremiereData Version="3">
   <RootProjectItem ObjectUID="root"><ProjectItem><Name>Root Bin</Name></ProjectItem>
