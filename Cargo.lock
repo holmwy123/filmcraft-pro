@@ -5060,6 +5060,7 @@ dependencies = [
 name = "filmcraft-engine"
 version = "0.21.1"
 dependencies = [
+ "burn",
  "chrono",
  "craft-control",
  "craft-docpath",

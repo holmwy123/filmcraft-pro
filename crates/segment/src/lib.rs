@@ -16,6 +16,7 @@ mod memory;
 pub mod models;
 mod nn;
 mod prompt;
+pub mod refine;
 mod sam;
 mod tracker;
 mod weights;

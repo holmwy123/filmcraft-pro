@@ -222,15 +222,34 @@ mod imp {
         Ok(())
     }
 
-    /// A frame of the clip's media at media time `t`, encoded, and the frame's size.
-    fn embed(sam: &Sam2, src: &filmcraft_media::SharedSource, t: Tick, size: (u32, u32)) -> Option<Embedding> {
+    /// A decoded frame, RGB8.
+    struct Frame {
+        rgb: Vec<u8>,
+        w: usize,
+        h: usize,
+    }
+
+    /// A frame of the clip's media at media time `t`: encoded, and its pixels (the edges are
+    /// refined against them).
+    fn embed(sam: &Sam2, src: &filmcraft_media::SharedSource, t: Tick, size: (u32, u32)) -> Option<(Embedding, Frame)> {
         let side = sam.config.image_size as f32;
         let scale = (side / size.0.max(1) as f32).max(side / size.1.max(1) as f32).min(1.0);
         let f = src.video_frame(filmcraft_media::FrameRequest { time: t, scale }).ok()?;
         let rgba = f.to_rgba8();
         let rgb: Vec<u8> = rgba.chunks_exact(4).flat_map(|p| [p[0], p[1], p[2]]).collect();
-        let x = sam.preprocess(&rgb, f.width as usize, f.height as usize).ok()?;
-        Some(sam.encode_tensor(x))
+        let (w, h) = (f.width as usize, f.height as usize);
+        let x = sam.preprocess(&rgb, w, h).ok()?;
+        Some((sam.encode_tensor(x), Frame { rgb, w, h }))
+    }
+
+    /// The mask's edge field: logits at twice their resolution, refined against the frame, leaning
+    /// on the previous frame's where unsure. Returns the field and its probability (the next
+    /// frame's `prev`).
+    fn edge_field(masks: burn::tensor::Tensor<4>, frame: &Frame, prev: Option<&[f32]>) -> ((Vec<f32>, usize), Vec<f32>) {
+        let (logits, side) = filmcraft_segment::logit_field(masks, 2);
+        let guide = filmcraft_segment::refine::luma_grid(&frame.rgb, frame.w, frame.h, side);
+        let (field, prob) = filmcraft_segment::refine::refine(&logits, &guide, side, prev);
+        ((field, side), prob)
     }
 
     /// Mask logits (model space, quarter resolution) → a mask path in clip pixels: the largest
@@ -303,7 +322,7 @@ mod imp {
         }
         h.last_used = Instant::now();
         let sam = h.sam.clone();
-        let emb = embed(&sam, &src, mt, size).ok_or_else(|| EngineError::Other("can't decode the frame".into()))?;
+        let (emb, picture) = embed(&sam, &src, mt, size).ok_or_else(|| EngineError::Other("can't decode the frame".into()))?;
         // a new mask: add it first, so its index is known
         if fresh {
             let (clip, effect) = (t.clip, t.effect);
@@ -334,7 +353,7 @@ mod imp {
         let side = sam.config.image_size as f64;
         let pt = Point { x: (x / f64::from(size.0.max(1)) * side) as f32, y: (y / f64::from(size.1.max(1)) * side) as f32, add };
         let r = tracker.click(&sam, frame, &emb, &[pt], false);
-        let path = path_of(filmcraft_segment::logit_field(r.masks, 2), size);
+        let path = path_of(edge_field(r.masks, &picture, None).0, size);
         let pieces = 1 + path.extra.len();
         let found = !path.vertices.is_empty();
         drop(guard);
@@ -419,6 +438,7 @@ mod imp {
             let t0 = Instant::now();
             let mut done = 0u64;
             let mut err: Option<String> = None;
+            let mut prev: Option<Vec<f32>> = None;
             for step in 0..=steps {
                 if prog.cancel.load(Ordering::Relaxed) {
                     err = Some("stopped".into());
@@ -437,13 +457,19 @@ mod imp {
                     err = Some("the mask's clicks are gone from memory".into());
                     break;
                 };
-                let mut frames = |i: usize| embed(&sam, &src, Tick(i as i64 * fd), size);
+                let Some((emb, picture)) = embed(&sam, &src, mt, size) else {
+                    err = Some(format!("can't decode frame {f}"));
+                    break;
+                };
+                let mut frames = |i: usize| if i as i64 == f { Some(emb.clone()) } else { embed(&sam, &src, Tick(i as i64 * fd), size).map(|e| e.0) };
                 let Some(r) = tracker.track(&sam, f.max(0) as usize, &mut frames, backward) else {
                     err = Some(format!("can't decode frame {f}"));
                     break;
                 };
                 drop(g);
-                let path = path_of(filmcraft_segment::logit_field(r.masks, 2), size);
+                let (field, prob) = edge_field(r.masks, &picture, prev.as_deref());
+                prev = Some(prob);
+                let path = path_of(field, size);
                 lock(&out).push((mt, path));
                 done += 1;
                 prog.done.store(done, Ordering::Relaxed);
