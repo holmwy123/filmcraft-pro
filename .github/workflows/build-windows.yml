@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write # publishes each build as a release the app updates itself from
 
 concurrency:
   group: build-windows
@@ -37,6 +37,9 @@ jobs:
           restore-keys: windows-release-
 
       - name: Build
+        env:
+          FILMCRAFT_BUILD_NUMBER: ${{ github.run_number }}
+          FILMCRAFT_BUILD_SHA: ${{ github.sha }}
         run: cargo build --release --locked -p filmcraft -p filmcraft-cli --features filmcraft/whisper,filmcraft/neural-voices,filmcraft/ai-masks
 
       - name: Collect the app
@@ -51,3 +54,16 @@ jobs:
           name: filmcraft-pro-windows
           path: dist/
           retention-days: 30
+
+      # The app checks these releases once at start and offers the newest build (see the updater).
+      - name: Publish a release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          zip_name="filmcraft-build-${{ github.run_number }}-windows.zip"
+          (cd dist && 7z a -tzip "../$zip_name" . > /dev/null)
+          gh release create "build-${{ github.run_number }}" "$zip_name" \
+            --repo "${{ github.repository }}" --target "${{ github.sha }}" --prerelease \
+            --title "Build ${{ github.run_number }}" \
+            --notes "$(git log -1 --format=%s%n%n%b)"
