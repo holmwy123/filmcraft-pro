@@ -130,7 +130,13 @@ fn motion_handles_move_scale_rotate_and_move_the_anchor() {
     // half size, so the whole box and the corners' rotate zones are on the monitor
     d.exec("effects.setParam", json!({"clip": clip, "effect": "motion", "param": "scale", "value": 50.0}));
     d.frames(2);
-    assert!(d.find("program.transform.box").is_none(), "no handles before Motion is selected");
+    // FilmCraft Pro: as in Premiere, the box is there while the clip is selected, and not without
+    d.exec("edit.deselectAll", json!({}));
+    d.frames(2);
+    assert!(d.find("program.transform.box").is_none(), "no handles with nothing selected");
+    d.exec("timeline.select", json!({"clips": [clip]}));
+    d.frames(2);
+    assert!(d.find("program.transform.box").is_some(), "the selected clip's box, before Motion is selected");
     d.click("effectControls.effect.motion");
     assert_eq!(d.selected_effect(), json!({"clip": clip, "effect": "motion", "instance": 0}));
     for id in HANDLES {

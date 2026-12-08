@@ -419,6 +419,15 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
                 if rresp.clicked() {
                     actions.push(("effects.reset".into(), json!({"clip": clip.0, "index": idx})));
                 }
+                // FilmCraft Pro: Motion's Crop button, while the clip has no Crop yet
+                if e.effect == "motion" && *kind == TrackKind::Video && !it.effects.iter().any(|x| x.effect == "crop") {
+                    let cr = Rect::from_center_size(pos2(r.max.x - 50.0, r.center().y), vec2(40.0, 16.0));
+                    let cresp = bui.put(cr, egui::Button::new(egui::RichText::new(tl!("Crop")).size(10.5)).small()).on_hover_text(tl!("Add Crop to Motion"));
+                    app.auto.add_response("effectControls.motion.crop.add", &cresp, "Crop");
+                    if cresp.clicked() {
+                        actions.push(("effects.apply".into(), json!({"clips": [clip.0], "effect": "crop"})));
+                    }
+                }
                 app.auto.add(&format!("effectControls.effect.{}", e.effect), r, def.name);
                 if twresp.clicked() {
                     if open {
@@ -471,6 +480,9 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
                     } else {
                         rows(bui);
                     }
+                }
+                if e.effect == "motion" && *kind == TrackKind::Video {
+                    motion_crop_rows(app, bui, body, clip, it, mt_now, &mut actions, &lane, &lx, &mut keys);
                 }
                 if crate::panels::masks::maskable(e) {
                     crate::panels::masks::effect_rows(app, bui, body, clip, idx, e, mt_now, &mut actions, &lane, &lx, it, &mut keys);
@@ -532,6 +544,31 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
 /// The thin line under a row, across the names, the values and the keyframe lane, so a row can be
 /// followed across the panel, as in Premiere (#640). It runs through the middle of the spacing
 /// between rows, so each row sits centred between its two lines.
+/// FilmCraft Pro: Crop Left/Top/Right/Bottom under Motion, as in recent Premiere. They are the
+/// clip's Crop effect (keyframes and all); with none yet, the Crop button on Motion's header adds
+/// it.
+#[allow(clippy::too_many_arguments)]
+fn motion_crop_rows(
+    app: &mut FilmcraftApp,
+    bui: &mut egui::Ui,
+    body: Rect,
+    clip: ClipId,
+    it: &TrackItem,
+    mt: Tick,
+    actions: &mut Vec<(String, Value)>,
+    lane: &Rect,
+    lx: &dyn Fn(Tick) -> f32,
+    keys: &mut Interaction,
+) {
+    // none yet: the Crop button on Motion's header adds it
+    let Some(ci) = it.effects.iter().position(|e| e.effect == "crop") else { return };
+    let ce = &it.effects[ci];
+    let Some(def) = ce.def() else { return };
+    for pd in def.params.iter().filter(|pd| matches!(pd.id, "left" | "top" | "right" | "bottom")) {
+        param_row(app, bui, body, clip, ci, ce, None, pd, mt, actions, lane, lx, it, keys);
+    }
+}
+
 pub(crate) fn row_line(ui: &egui::Ui, r: Rect, lane: &Rect, t: &Tokens) {
     let y = r.max.y + ui.spacing().item_spacing.y / 2.0;
     ui.painter().line_segment([pos2(r.min.x, y), pos2(lane.max.x, y)], Stroke::new(1.0, t.separator));

@@ -196,7 +196,7 @@ fn placement(app: &FilmcraftApp, it: &TrackItem, e: &EffectInstance, mt: Tick, p
 /// The selected effect (its clip and index), its clip and its definition, while it is an enabled
 /// effect of a selected clip under the playhead.
 fn selected_effect(app: &FilmcraftApp) -> Option<(Target, &TrackItem, &EffectInstance, &'static EffectDef)> {
-    let sel = app.session.state.selected_effect.as_ref()?;
+    let Some(sel) = app.session.state.selected_effect.as_ref() else { return selected_clip_motion(app) };
     if !app.session.state.selection.contains(&sel.clip) {
         return None;
     }
@@ -208,6 +208,29 @@ fn selected_effect(app: &FilmcraftApp) -> Option<(Target, &TrackItem, &EffectIns
     let index = sel.index(&it.effects)?;
     let e = it.effects.get(index).filter(|e| e.enabled)?;
     Some(((sel.clip, index), it, e, e.def()?))
+}
+
+/// FilmCraft Pro: with no effect selected, the Motion of the one video clip selected under the
+/// playhead, so its box (and rotating just outside a corner) is there as soon as the clip is
+/// selected, as in Premiere.
+fn selected_clip_motion(app: &FilmcraftApp) -> Option<(Target, &TrackItem, &EffectInstance, &'static EffectDef)> {
+    // a mask being edited, or a graphic's layers, keep the monitor to themselves
+    if app.session.state.selected_mask.is_some() || !app.session.state.graphic_layers.is_empty() || app.ui.mask_pen.is_some() {
+        return None;
+    }
+    let seq = app.session.active_sequence()?;
+    let t = app.session.playhead();
+    let mut video = app.session.state.selection.iter().filter_map(|c| {
+        let (track, it) = seq.find_item(*c)?;
+        // a graphic's layers have their own box
+        (seq.video_tracks.iter().any(|v| v.id == track) && it.range().contains(t) && !crate::panels::graphics::is_graphic_clip(app, it.id)).then_some(it)
+    });
+    let it = video.next()?;
+    if video.next().is_some() {
+        return None;
+    }
+    let (index, e) = it.effects.iter().enumerate().find(|(_, e)| e.enabled && e.def().is_some_and(|d| d.id == "motion"))?;
+    Some(((it.id, index), it, e, e.def()?))
 }
 
 /// The selected effect (its clip and index) and its box, while it is Motion or Transform of a
@@ -602,6 +625,28 @@ pub fn monitor_overlay(app: &mut FilmcraftApp, ui: &mut egui::Ui, pic: Rect, fra
     }
     if let Some((sel, pins)) = selected_pins(app, pic, reach, frame) {
         pin_overlay(app, ui, sel, &pins, &mut actions);
+    }
+    // FilmCraft Pro: one click on a clip's picture selects it and shows its box (as in Premiere);
+    // one click on the picture where no clip is lets go of the selection
+    let single = ui.input(|i| i.pointer.button_clicked(egui::PointerButton::Primary)) && !double;
+    let on_box =
+        selected_placement(app, pic, reach, frame).is_some_and(|(_, _, pl)| ui.input(|i| i.pointer.interact_pos()).is_some_and(|p| grab_at(&pl, p).is_some()));
+    if single
+        && !on_box
+        && app.ui.gfx_edit.is_none()
+        && let Some(p) = ui.input(|i| i.pointer.interact_pos()).filter(|p| pic.contains(*p) && ui.rect_contains_pointer(pic))
+    {
+        match clip_under(app, pic, frame, p) {
+            Some(clip) if crate::panels::graphics::is_graphic_clip(app, clip) => {}
+            Some(clip) => {
+                if !app.session.state.selection.contains(&clip) {
+                    actions.push(("timeline.select".into(), json!({"clips": [clip.0]})));
+                }
+            }
+            // (a graphic's empty space lets go of its layers instead: the graphics overlay's click)
+            None if selected_clip_motion(app).is_some() => actions.push(("edit.deselectAll".into(), json!({}))),
+            None => {}
+        }
     }
     if double
         && app.ui.gfx_edit.is_none()
