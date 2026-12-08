@@ -33,4 +33,10 @@ cargo build -p $Pkg @mode @feat
 if ($LASTEXITCODE -ne 0) { throw 'The build failed. Copy the last lines above and send them to Claude.' }
 $exe = Join-Path (Get-Location) ("target\" + $(if ($Release) { 'release' } else { 'debug' }) + "\$App.exe")
 Write-Host "Built: $exe"
-if (-not $NoRun) { & $exe }
+# A desktop shortcut to the build you just made, so you can start it without a terminal.
+$lnk = Join-Path ([Environment]::GetFolderPath('Desktop')) "$App (local build).lnk"
+$sc = (New-Object -ComObject WScript.Shell).CreateShortcut($lnk)
+$sc.TargetPath = $exe; $sc.WorkingDirectory = Split-Path $exe; $sc.Save()
+Write-Host "Desktop shortcut: $lnk"
+# Start-Process keeps the app running after this window closes.
+if (-not $NoRun) { Start-Process $exe }
