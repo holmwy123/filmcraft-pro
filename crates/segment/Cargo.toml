@@ -19,6 +19,8 @@ cpu = ["burn/flex"]
 [dependencies]
 burn = { version = "0.22.1", default-features = false, features = ["std"] }
 safetensors = "0.6"
+# The released SAM 2.1 checkpoints are PyTorch `.pt` files (burn project, MIT OR Apache-2.0).
+pytorch-reader = "0.22.1"
 thiserror = { workspace = true }
 
 [dev-dependencies]

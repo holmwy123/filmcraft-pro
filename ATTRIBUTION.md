@@ -28,6 +28,7 @@ iconography, images or other Adobe assets; open licences only; every asset attri
 | `crates/segment/tests/fixtures/sam2_small_image_io.safetensors` | FilmCraft contributors | Original work: inputs and the outputs of Meta's SAM 2 reference code (commit 2b90b9f5ceec, Apache-2.0) for the random weights above | MIT OR Apache-2.0 |
 | `crates/segment/tests/fixtures/gen_fixtures.py` | FilmCraft contributors | Original work: the generator of the two fixtures above | MIT OR Apache-2.0 |
 | `crates/segment/tests/fixtures/sam2_small_video_io.safetensors` | FilmCraft contributors | Original work: five synthetic frames, clicks, and the masks of Meta's SAM 2 video predictor (commit 2b90b9f5ceec, Apache-2.0) for the random weights above | MIT OR Apache-2.0 |
+| `crates/segment/tests/fixtures/sam2_small_subset.pt` | FilmCraft contributors | Original work: three of the random fixture weights saved with `torch.save`, as the released checkpoints are | MIT OR Apache-2.0 |
 | `crates/segment/tests/fixtures/gen_video_fixture.py` | FilmCraft contributors | Original work: the generator of the video fixture | MIT OR Apache-2.0 |
 | `assets/fonts/Inter-Regular.ttf` | The Inter Project Authors | https://github.com/rsms/inter | OFL-1.1 (`assets/fonts/OFL-Inter.txt`) |
 | `assets/fonts/Inter-Medium.ttf` | The Inter Project Authors | https://github.com/rsms/inter | OFL-1.1 (`assets/fonts/OFL-Inter.txt`) |

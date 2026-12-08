@@ -32,6 +32,30 @@ impl Weights {
         Ok(Self { tensors })
     }
 
+    /// From a released PyTorch checkpoint (`sam2.1_hiera_*.pt`: the state dict under `model`).
+    pub fn from_pytorch_file(path: &std::path::Path) -> Result<Self> {
+        let reader = pytorch_reader::PytorchReader::with_top_level_key(path, "model")
+            .or_else(|_| pytorch_reader::PytorchReader::new(path))
+            .map_err(|e| Error::Weights(format!("{}: {e}", path.display())))?;
+        let mut tensors = HashMap::new();
+        for (name, t) in reader.into_tensors() {
+            let bytes = t.read().map_err(|e| Error::Weights(format!("{name}: {e}")))?;
+            let values: Vec<f32> = match t.dtype() {
+                pytorch_reader::DType::F32 => bytes.chunks_exact(4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect(),
+                pytorch_reader::DType::F16 => bytes.chunks_exact(2).map(|c| f16_to_f32(u16::from_le_bytes([c[0], c[1]]))).collect(),
+                pytorch_reader::DType::BF16 => bytes.chunks_exact(2).map(|c| f32::from_bits(u32::from(u16::from_le_bytes([c[0], c[1]])) << 16)).collect(),
+                pytorch_reader::DType::F64 => {
+                    bytes.chunks_exact(8).map(|c| f64::from_le_bytes([c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7]]) as f32).collect()
+                }
+                // integer buffers (none are weights SAM uses) are skipped
+                _ => continue,
+            };
+            let name = name.strip_prefix("model.").unwrap_or(&name).to_string();
+            tensors.insert(name, (t.shape().to_vec(), values));
+        }
+        Ok(Self { tensors })
+    }
+
     /// From tensors already in memory (`name → (shape, values)`).
     pub fn from_map(tensors: HashMap<String, (Vec<usize>, Vec<f32>)>) -> Self {
         Self { tensors }

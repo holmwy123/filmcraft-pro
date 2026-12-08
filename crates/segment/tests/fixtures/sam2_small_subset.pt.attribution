@@ -1,0 +1,6 @@
+asset: crates/segment/tests/fixtures/sam2_small_subset.pt
+title: Three tensors of the random-weight SAM 2 fixture, saved with torch.save
+author: FilmCraft contributors
+source: Original work: tensors from sam2_small_random.safetensors (random weights) saved as {"model": {...}} like the released checkpoints; no released weights
+license: MIT OR Apache-2.0
+added: 2026-12-07

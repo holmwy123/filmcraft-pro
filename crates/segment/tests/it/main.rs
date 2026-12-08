@@ -92,3 +92,15 @@ fn tracking_through_a_clip_matches_the_reference() {
         close(&format!("rev_{f}"), values(r.masks), &want(&io, &format!("rev_{f}")), 1e-2);
     }
 }
+
+/// The released checkpoints are PyTorch files: tensors saved by `torch.save` (a few of the fixture
+/// weights, under `model` as in the releases) load the same as from safetensors.
+#[test]
+fn pytorch_checkpoints_load() {
+    let p = std::path::PathBuf::from(format!("{}/tests/fixtures/sam2_small_subset.pt", env!("CARGO_MANIFEST_DIR")));
+    let pt = Weights::from_pytorch_file(&p).unwrap();
+    let st = Weights::from_safetensors(&fixture("sam2_small_random.safetensors")).unwrap();
+    for k in ["no_mem_embed", "sam_mask_decoder.iou_token.weight", "image_encoder.trunk.blocks.3.attn.qkv.weight"] {
+        assert_eq!(pt.raw_shape_values(k).unwrap(), st.raw_shape_values(k).unwrap(), "{k}");
+    }
+}
