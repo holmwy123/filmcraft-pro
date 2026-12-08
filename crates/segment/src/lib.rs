@@ -9,6 +9,7 @@
 //! Tensors follow the reference's layouts (NCHW for maps, `[batch, tokens, channels]` for token
 //! sequences); linear weights are stored transposed (`[in, out]`), as burn multiplies.
 
+pub mod contour;
 mod decoder;
 mod hiera;
 mod memory;

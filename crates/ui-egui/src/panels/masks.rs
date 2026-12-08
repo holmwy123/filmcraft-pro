@@ -396,7 +396,7 @@ pub fn monitor_overlay(app: &mut FilmcraftApp, ui: &mut egui::Ui, pic: Rect, fra
         let n = path.vertices.len();
         let best = (0..n)
             .map(|i| {
-                let seg = MaskPath { vertices: vec![path.vertices[i], path.vertices[(i + 1) % n]], closed: false }.flatten(0.5);
+                let seg = MaskPath { vertices: vec![path.vertices[i], path.vertices[(i + 1) % n]], closed: false, extra: Vec::new() }.flatten(0.5);
                 let d = seg.windows(2).map(|w| seg_dist(pp, sp(&to_screen, w[0]), sp(&to_screen, w[1]))).fold(f32::INFINITY, f32::min);
                 (i, d)
             })
@@ -754,6 +754,7 @@ pub fn draft_path(points: &[[f64; 4]]) -> MaskPath {
     MaskPath {
         vertices: points.iter().map(|q| MaskVertex { p: Vec2::new(q[0], q[1]), t_in: Vec2::new(-q[2], -q[3]), t_out: Vec2::new(q[2], q[3]) }).collect(),
         closed: true,
+        extra: Vec::new(),
     }
 }
 

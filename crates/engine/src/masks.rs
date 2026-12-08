@@ -111,7 +111,7 @@ fn vertex_path(v: &Value) -> Option<MaskPath> {
             vertices.push(MaskVertex::corner(pt(e)?));
         }
     }
-    Some(MaskPath { vertices, closed })
+    Some(MaskPath { vertices, closed, extra: Vec::new() })
 }
 
 fn pt(v: &Value) -> Option<Vec2> {

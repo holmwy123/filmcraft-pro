@@ -55,7 +55,15 @@ pub struct MaskPath {
     pub vertices: Vec<MaskVertex>,
     #[serde(default = "yes")]
     pub closed: bool,
+    /// FilmCraft Pro: further closed outlines filled with the main one (pieces of an AI mask and
+    /// the holes in it; nonzero winding: a hole runs the other way round). Not edited by hand.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub extra: Vec<Vec<Vec2>>,
 }
+
+/// The x of the point that separates outlines in [`MaskPath::flatten_all`]: an edge to or from it
+/// is no edge.
+pub const OUTLINE_BREAK: f64 = -1.0e30;
 
 fn yes() -> bool {
     true
@@ -72,11 +80,11 @@ impl MaskPath {
             MaskVertex::smooth(center + Vec2::new(0.0, ry), Vec2::new(-rx * k, 0.0)),
             MaskVertex::smooth(center + Vec2::new(-rx, 0.0), Vec2::new(0.0, -ry * k)),
         ];
-        Self { vertices: v, closed: true }
+        Self { vertices: v, closed: true, extra: Vec::new() }
     }
     /// A polygon through `points` (corner vertices).
     pub fn polygon(points: &[Vec2]) -> Self {
-        Self { vertices: points.iter().map(|p| MaskVertex::corner(*p)).collect(), closed: true }
+        Self { vertices: points.iter().map(|p| MaskVertex::corner(*p)).collect(), closed: true, extra: Vec::new() }
     }
     /// An axis-aligned rectangle (Premiere's 4-point polygon mask default).
     pub fn rect(x0: f64, y0: f64, x1: f64, y1: f64) -> Self {
@@ -160,7 +168,7 @@ impl MaskPath {
                 }
             }
         }
-        Self { vertices, closed: self.closed }
+        Self { vertices, closed: self.closed, extra: Vec::new() }
     }
 
     pub fn len(&self) -> usize {
@@ -176,6 +184,7 @@ impl MaskPath {
         Self {
             vertices: self.vertices.iter().map(|v| MaskVertex { p: m.apply(v.p), t_in: lin.apply(v.t_in), t_out: lin.apply(v.t_out) }).collect(),
             closed: self.closed,
+            extra: self.extra.iter().map(|c| c.iter().map(|p| m.apply(*p)).collect()).collect(),
         }
     }
 
@@ -219,6 +228,26 @@ impl MaskPath {
 
     /// Flatten to a polygon (closed implicitly) whose chords deviate from the curve by at most
     /// `tol` (same units as the path). Corner-only segments emit just their end point.
+    /// The main outline and the [`extra`](Self::extra) ones, each closed explicitly and followed
+    /// by a break point (x = [`OUTLINE_BREAK`]); just [`flatten`](Self::flatten) without extras.
+    pub fn flatten_all(&self, tol: f64) -> Vec<Vec2> {
+        let mut out = self.flatten(tol);
+        if self.extra.is_empty() {
+            return out;
+        }
+        let brk = Vec2::new(OUTLINE_BREAK, 0.0);
+        if let Some(first) = out.first().copied() {
+            out.push(first);
+            out.push(brk);
+        }
+        for c in self.extra.iter().filter(|c| c.len() >= 3) {
+            out.extend(c.iter().copied());
+            out.push(c[0]);
+            out.push(brk);
+        }
+        out
+    }
+
     pub fn flatten(&self, tol: f64) -> Vec<Vec2> {
         let mut out = Vec::new();
         let n = self.vertices.len();
@@ -271,6 +300,8 @@ impl MaskPath {
                 .map(|k| MaskVertex { p: Vec2::new(k[0], k[1]), t_in: Vec2::new(k[2], k[3]), t_out: Vec2::new(k[4], k[5]) })
                 .collect(),
             closed: self.closed,
+            // (the extra outlines don't interpolate: a keyframe's own are kept)
+            extra: self.extra.clone(),
         }
     }
 }

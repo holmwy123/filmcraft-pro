@@ -75,6 +75,10 @@ fn mask_value(m: MaskInfo, p: vec2<f32>) -> f32 {
         for (var i = 0u; i < m.len; i = i + 1u) {
             let a = pts[m.start + i];
             let c = pts[m.start + (i + 1u) % m.len];
+            // a break between two outlines (FilmCraft Pro: AI masks with several pieces)
+            if (a.x < -1.0e29 || c.x < -1.0e29) {
+                continue;
+            }
             if ((a.y <= p.y) != (c.y <= p.y)) {
                 let t = (p.y - a.y) / (c.y - a.y);
                 if (a.x + (c.x - a.x) * t < p.x) {

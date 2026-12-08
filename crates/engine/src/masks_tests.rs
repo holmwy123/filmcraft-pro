@@ -394,6 +394,7 @@ fn path_json_round_trip_keeps_tangents() {
             MaskVertex { p: Vec2::new(40.0, 90.0), t_in: Vec2::new(3.0, -4.0), t_out: Vec2::new(-3.0, 4.0) },
         ],
         closed: true,
+        extra: Vec::new(),
     };
     assert_eq!(crate::masks::path_from_json(&crate::masks::path_to_json(&path)), Some(path.clone()));
     // the serialized project form still parses

@@ -50,7 +50,8 @@ pub fn prepare(masks: &[Mask], t: Tick, px_scale: f32) -> Vec<FlatMask> {
         .filter(|m| m.mode != MaskMode::None)
         .map(|m| {
             let path = m.path_at(t);
-            let pts = path.flatten(FLATTEN_TOLERANCE / s.max(1e-6)).into_iter().map(|p| [(p.x * s) as f32, (p.y * s) as f32]).collect();
+            // (several outlines are separated by break points, which stay breaks after scaling)
+            let pts = path.flatten_all(FLATTEN_TOLERANCE / s.max(1e-6)).into_iter().map(|p| [(p.x * s) as f32, (p.y * s) as f32]).collect();
             FlatMask {
                 pts,
                 feather: (m.feather.f64_at(t).max(0.0) * s) as f32,
@@ -61,6 +62,12 @@ pub fn prepare(masks: &[Mask], t: Tick, px_scale: f32) -> Vec<FlatMask> {
             }
         })
         .collect()
+}
+
+/// Whether a point is the break between two outlines ([`filmcraft_project::OUTLINE_BREAK`]).
+#[inline]
+pub fn is_break(p: [f32; 2]) -> bool {
+    p[0] < -1.0e29
 }
 
 /// The falloff of a signed (expanded) distance for a feather width.
@@ -108,6 +115,9 @@ fn mask_row(m: &FlatMask, y: usize, out: &mut [f32]) {
     for i in 0..n {
         let a = m.pts[i];
         let c = m.pts[(i + 1) % n];
+        if is_break(a) || is_break(c) {
+            continue;
+        }
         if (a[1] <= py) != (c[1] <= py) {
             let t = (py - a[1]) / (c[1] - a[1]);
             cross.push((a[0] + (c[0] - a[0]) * t, if c[1] > a[1] { 1 } else { -1 }));
@@ -220,6 +230,9 @@ pub fn coverage_at(masks: &[FlatMask], x: f32, y: f32) -> Option<f32> {
         for i in 0..n {
             let a = m.pts[i];
             let c = m.pts[(i + 1) % n];
+            if is_break(a) || is_break(c) {
+                continue;
+            }
             if (a[1] <= y) != (c[1] <= y) {
                 let t = (y - a[1]) / (c[1] - a[1]);
                 if a[0] + (c[0] - a[0]) * t < x {
@@ -247,6 +260,25 @@ mod tests {
         let mut m = Mask::new("m", path);
         m.feather.value = filmcraft_project::ParamValue::Float(feather);
         m
+    }
+
+    /// FilmCraft Pro: a path with extra outlines fills every piece and leaves its holes open.
+    #[test]
+    fn extra_outlines_add_pieces_and_holes() {
+        let v = |x: f64, y: f64| Vec2::new(x, y);
+        let mut p = MaskPath::rect(1.0, 1.0, 9.0, 9.0);
+        // a second piece, and a hole in the first running the other way round
+        p.extra = vec![vec![v(12.0, 1.0), v(18.0, 1.0), v(18.0, 9.0), v(12.0, 9.0)], vec![v(4.0, 4.0), v(4.0, 6.0), v(6.0, 6.0), v(6.0, 4.0)]];
+        let c = effect_coverage(&[mask(p.clone(), 0.0)], Tick(0), 1.0, 20, 10).unwrap();
+        let at = |x: usize, y: usize| c[y * 20 + x];
+        assert_eq!(at(2, 2), 1.0, "inside the first piece");
+        assert_eq!(at(15, 5), 1.0, "inside the second piece");
+        assert_eq!(at(5, 5), 0.0, "inside the hole");
+        assert_eq!(at(10, 5), 0.0, "between the pieces");
+        // the per-point coverage agrees
+        let flat = prepare(&[mask(p, 0.0)], Tick(0), 1.0);
+        assert_eq!(coverage_at(&flat, 5.5, 5.5), Some(0.0));
+        assert_eq!(coverage_at(&flat, 15.5, 5.5), Some(1.0));
     }
 
     #[test]
