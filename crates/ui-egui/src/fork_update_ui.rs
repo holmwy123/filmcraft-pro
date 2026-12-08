@@ -169,7 +169,7 @@ pub(crate) fn show(app: &mut FilmcraftApp, ctx: &egui::Context) {
                 ui.add(egui::ProgressBar::new(frac).text(format!("{} / {} MB", got / 1_000_000, rel.size / 1_000_000)));
             }
             Phase::Ready { rel, zip } => {
-                ui.label(format!("{} {}", tl!("Build"), rel.build) + " " + &tl!("is downloaded and checked."));
+                ui.label(format!("{} {} {}", tl!("Build"), rel.build, tl!("is downloaded and checked.")));
                 if !clean {
                     ui.label(tl!("Save your open documents, then restart to finish."));
                 }
@@ -192,10 +192,10 @@ pub(crate) fn show(app: &mut FilmcraftApp, ctx: &egui::Context) {
             }
         }
     });
-    if let Some(p) = next {
-        if !matches!(p, Phase::Idle) {
-            st.phase = p;
-        }
+    if let Some(p) = next
+        && !matches!(p, Phase::Idle)
+    {
+        st.phase = p;
     }
     if !open {
         st.open = false;
