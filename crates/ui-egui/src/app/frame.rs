@@ -37,27 +37,26 @@ impl FilmcraftApp {
         ctx.request_repaint_after(std::time::Duration::from_secs_f64(wait));
     }
 
-    /// Every few seconds, bring the watched folders' new video and sound files into the project
-    /// (`file.syncWatchFolders`); files that came while the project was closed come in on open.
-    pub(super) fn tick_watch_folders(&mut self, ctx: &egui::Context, now: f64) {
-        const EVERY: f64 = 3.0;
+    /// Once per opened project, bring the watched folders' new video and sound files in
+    /// (`file.syncWatchFolders`). Nothing runs while the project stays open.
+    pub(super) fn tick_watch_folders(&mut self, ctx: &egui::Context) {
         if self.session.project.watch_folders.is_empty() {
             return;
         }
-        let key = egui::Id::unique("watchFolders.last");
-        let last: f64 = ctx.data(|d| d.get_temp(key)).unwrap_or(f64::NEG_INFINITY);
-        if now - last >= EVERY {
-            ctx.data_mut(|d| d.insert_temp(key, now));
-            match self.session.execute("file.syncWatchFolders", serde_json::json!({})) {
-                Ok(r) => {
-                    if let Some(n) = r["imported"].as_array().map(Vec::len).filter(|n| *n > 0) {
-                        self.status(format!("Imported {n} new file(s) from the watch folder"));
-                    }
-                }
-                Err(e) => self.status(e.to_string()),
-            }
+        let key = egui::Id::unique("watchFolders.syncedProject");
+        let this = std::sync::Arc::as_ptr(&self.session.project_instance) as usize;
+        if ctx.data(|d| d.get_temp::<usize>(key)) == Some(this) {
+            return;
         }
-        ctx.request_repaint_after(std::time::Duration::from_secs_f64(EVERY));
+        ctx.data_mut(|d| d.insert_temp(key, this));
+        match self.session.execute("file.syncWatchFolders", serde_json::json!({})) {
+            Ok(r) => {
+                if let Some(n) = r["imported"].as_array().map(Vec::len).filter(|n| *n > 0) {
+                    self.status(format!("Imported {n} new file(s) from the watch folder"));
+                }
+            }
+            Err(e) => self.status(e.to_string()),
+        }
     }
 
     /// Top-level UI pass: set the language, honor the injected panic test hook, lay out header, body and status bar, and dispatch the active mode.
