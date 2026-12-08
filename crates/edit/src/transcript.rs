@@ -339,6 +339,8 @@ pub struct CaptionRules {
     pub gap_frames: i64,
     /// A pause at least this long starts a new caption.
     pub break_pause: Tick,
+    /// FilmCraft Pro: the most words in one caption (0: no limit), for short punchy captions.
+    pub max_words: usize,
 }
 
 impl Default for CaptionRules {
@@ -350,6 +352,7 @@ impl Default for CaptionRules {
             max_duration: Tick(7 * TICKS_PER_SECOND),
             gap_frames: 0,
             break_pause: Tick(TICKS_PER_SECOND),
+            max_words: 0,
         }
     }
 }
@@ -364,6 +367,8 @@ pub struct CaptionBlock {
     pub speaker: Option<String>,
     /// The word index range it shows.
     pub words: std::ops::Range<usize>,
+    /// When each of those words is spoken (sequence time).
+    pub word_times: Vec<filmcraft_project::CaptionWord>,
 }
 
 /// Lay words out as caption blocks: words fill lines of at most `max_chars` (a longer single word
@@ -388,8 +393,13 @@ pub fn caption_blocks(words: &[SeqWord], rules: &CaptionRules, rate: FrameRate) 
             let fits = fits_line || lines.len() < max_lines;
             let used: usize = lines.iter().sum::<usize>() + lines.len() - 1;
             let sentence_end = prev.text.ends_with(['.', '?', '!']) && used * 2 >= cap_chars;
-            let brk =
-                !fits || w.speaker != prev.speaker || w.start - prev.end >= rules.break_pause || w.end - words[a].start > rules.max_duration || sentence_end;
+            let too_many = rules.max_words > 0 && i - a >= rules.max_words;
+            let brk = too_many
+                || !fits
+                || w.speaker != prev.speaker
+                || w.start - prev.end >= rules.break_pause
+                || w.end - words[a].start > rules.max_duration
+                || sentence_end;
             if brk {
                 groups.push(a..i);
                 a = i;
@@ -432,7 +442,8 @@ pub fn caption_blocks(words: &[SeqWord], rules: &CaptionRules, rate: FrameRate) 
         if end < words[g.end - 1].end {
             end += fd;
         }
-        out.push(CaptionBlock { start, end: end.max(start + fd), text: text_lines.join("\n"), speaker: words[g.start].speaker.clone(), words: g });
+        let word_times = words[g.clone()].iter().map(|w| filmcraft_project::CaptionWord { text: w.text.clone(), start: w.start, end: w.end }).collect();
+        out.push(CaptionBlock { start, end: end.max(start + fd), text: text_lines.join("\n"), speaker: words[g.start].speaker.clone(), words: g, word_times });
     }
     // no overlaps, minimum duration (into the silence after a block, never over the next one)
     for i in 0..out.len() {
@@ -472,6 +483,15 @@ pub fn blocks_to_captions(blocks: &[CaptionBlock], ctx: &mut EditCtx) -> Vec<Cap
             speaker: b.speaker.clone(),
             cue_id: None,
             settings: String::new(),
+            words: b
+                .word_times
+                .iter()
+                .map(|w| {
+                    // a caption trimmed to make room for the next one ends its last word with it
+                    let at = |t: Tick| (t - b.start).clamp(Tick(0), b.end - b.start);
+                    filmcraft_project::CaptionWord { text: w.text.clone(), start: at(w.start), end: at(w.end) }
+                })
+                .collect(),
         })
         .collect()
 }

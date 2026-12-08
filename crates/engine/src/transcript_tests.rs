@@ -126,6 +126,15 @@ fn remove_fillers_pauses_and_create_captions() {
     assert_eq!(tr.captions[0].text, "Hello world.");
     assert_eq!(tr.captions[1].speaker.as_deref(), Some("Speaker 2"));
     q.check().unwrap();
+
+    // word-by-word: shorter captions, each word's time kept, the look applied to the track
+    let r = s.execute("transcript.createCaptions", json!({"maxWords": 1, "style": {"words": "highlight", "uppercase": true}})).unwrap();
+    assert!(r["captions"].as_u64() > Some(2), "{r}");
+    let q = s.active_sequence().unwrap();
+    let tr = &q.caption_tracks[0];
+    assert!(tr.captions.iter().all(|c| c.words.len() == 1 && c.words[0].end <= c.duration), "word times sit inside their caption");
+    assert_eq!(tr.style.words, filmcraft_project::WordAnimation::Highlight);
+    assert!(tr.style.uppercase);
 }
 
 #[test]

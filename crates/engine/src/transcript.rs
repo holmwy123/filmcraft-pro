@@ -530,6 +530,7 @@ fn create_captions(s: &mut Session, p: &Value) -> Result<Value> {
         max_duration: f64_p(p, "maxSeconds").map(Tick::from_seconds_f64).unwrap_or(d.max_duration),
         gap_frames: p.get("gapFrames").and_then(Value::as_i64).unwrap_or(d.gap_frames),
         break_pause: d.break_pause,
+        max_words: u64_p(p, "maxWords").map(|n| n as usize).unwrap_or(d.max_words),
     };
     let blocks = tx::caption_blocks(&words, &rules, s.sequence_rate());
     let format = str_p(p, "format").and_then(CaptionFormat::from_name).unwrap_or_default();
@@ -543,6 +544,11 @@ fn create_captions(s: &mut Session, p: &Value) -> Result<Value> {
         st.caption_selection.clear();
         Ok(tid)
     })?;
+    if let Some(style) = p.get("style").and_then(Value::as_object) {
+        let mut sp = Value::Object(style.clone());
+        sp["track"] = json!(tid.0);
+        s.execute("captions.setStyle", sp)?;
+    }
     Ok(json!({"track": tid.0, "captions": n}))
 }
 
@@ -629,7 +635,7 @@ pub fn commands() -> Vec<CommandSpec> {
             "transcript.createCaptions",
             "Create Captions from Transcript…",
             &["Sequence", "Transcript"],
-            r#"{"maxChars":n?,"lines":1|2?,"minSeconds":f?,"maxSeconds":f?,"gapFrames":n?,"format":str?,"name":str?}"#,
+            r#"{"maxChars":n?,"maxWords":n?,"lines":1|2?,"minSeconds":f?,"maxSeconds":f?,"gapFrames":n?,"format":str?,"name":str?,"style":{captions.setStyle settings}?}"#,
             has_transcript,
             create_captions,
             true,

@@ -615,11 +615,19 @@ fn transcript(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
     let highlights = app.transcript_cache.highlights(&app.ui.transcript_search);
     let mut x = bar.min.x + sw + 10.0;
     let range = sel.map(|(a, b)| json!({"from": a.min(b), "to": a.max(b)}));
-    let tools: [(Icon, &str, &str, bool, &str, Value); 4] = [
+    let tools: [(Icon, &str, &str, bool, &str, Value); 5] = [
         (Icon::Razor, "text.transcript.extract", tl!("Extract selected text"), sel.is_some(), "transcript.extract", range.clone().unwrap_or_default()),
         (Icon::Trash, "text.transcript.lift", tl!("Lift selected text"), sel.is_some(), "transcript.lift", range.unwrap_or_default()),
         (Icon::Link, "text.transcript.removeFillers", tl!("Remove filler words"), true, "transcript.removeFillers", json!({})),
         (Icon::Captions, "text.transcript.createCaptions", tl!("Create captions"), true, "transcript.createCaptions", json!({})),
+        (
+            Icon::Captions,
+            "text.transcript.createWordCaptions",
+            tl!("Create word-by-word captions"),
+            true,
+            "transcript.createCaptions",
+            json!({"maxWords": 4, "lines": 1, "maxChars": 28, "name": "Word by Word", "style": WORD_CAPTION_LOOK.clone()}),
+        ),
     ];
     for (icon, id, label, enabled, cmd, params) in tools {
         let r = Rect::from_min_size(pos2(x, bar.min.y), vec2(24.0, 24.0));
@@ -754,6 +762,7 @@ fn style_strip(app: &mut FilmcraftApp, ui: &mut egui::Ui, r: Rect, track_idx: us
             actions.push(("captions.setStyle".into(), json!({"track": tr.id.0, "background": bg})));
         }
         caption_outline_controls(app, ui, tr.id.0, &st, actions);
+        caption_word_controls(app, ui, tr.id.0, &st, actions);
         ui.label(egui::RichText::new(tl!("Align")).size(11.0).color(app.tokens.text_dim));
         for (a, icon_txt, name, tip) in [
             (CaptionAlign::Left, "L", "left", tl!("Align left")),
@@ -807,6 +816,126 @@ fn committed_drag_value(
     ui.data_mut(|d| d.remove_temp::<f32>(draft_id));
     let committed = (resp.drag_stopped() || resp.changed()) && !escaped && value != current;
     (resp, committed.then_some(value))
+}
+
+/// FilmCraft Pro: the starting look of word-by-word captions (short lines, the spoken word
+/// highlighted and popping in, capitals, a heavy outline, no box). Every setting can be changed
+/// afterwards, for all the captions at once, in the style row.
+static WORD_CAPTION_LOOK: std::sync::LazyLock<Value> = std::sync::LazyLock::new(|| {
+    json!({
+        "words": "highlight", "highlightScale": 1.1, "pop": true, "uppercase": true, "hidePunctuation": true,
+        "background": false, "outline": 5.0, "shadow": 4.0, "size": 80.0, "fontStyle": "Bold", "margin": 0.14,
+    })
+});
+
+/// FilmCraft Pro: word-by-word animation and the extra looks, for every caption on the track.
+fn caption_word_controls(app: &mut FilmcraftApp, ui: &mut egui::Ui, track: u64, st: &filmcraft_project::CaptionStyle, actions: &mut Vec<(String, Value)>) {
+    use filmcraft_project::WordAnimation;
+    let set = |actions: &mut Vec<(String, Value)>, v: Value| {
+        let mut p = json!({"track": track});
+        if let (Some(p), Some(v)) = (p.as_object_mut(), v.as_object()) {
+            p.extend(v.clone());
+        }
+        actions.push(("captions.setStyle".into(), p));
+    };
+    let color_button = |app: &mut FilmcraftApp, ui: &mut egui::Ui, c: [u8; 4], enabled: bool, id: &str, label: &str| -> Option<[u8; 4]> {
+        let mut col = Color32::from_rgba_unmultiplied(c[0], c[1], c[2], c[3]);
+        let r = ui.add_enabled_ui(enabled, |ui| egui::color_picker::color_edit_button_srgba(ui, &mut col, egui::color_picker::Alpha::OnlyBlend)).inner;
+        if r.ctx.has_accesskit_node(r.id) {
+            r.ctx.accesskit_node_builder(r.id, |node| node.set_label(label));
+        }
+        let r = r.on_hover_text(label);
+        app.auto.add_response(id, &r, label);
+        r.changed().then(|| col.to_srgba_unmultiplied())
+    };
+    let label = tl!("Words");
+    ui.label(egui::RichText::new(label).size(11.0).color(app.tokens.text_dim));
+    let r = crate::legacy_dropdown::Dropdown::from_id_salt(("caption-words", track)).selected_text(crate::i18n::t(st.words.label())).width(150.0).show_ui(
+        ui,
+        |ui| {
+            for w in WordAnimation::ALL {
+                let resp = ui.selectable_label(st.words == w, crate::i18n::t(w.label()));
+                let visible = resp.rect.intersect(ui.clip_rect());
+                if visible.is_positive() {
+                    app.auto.add(&format!("text.captions.style.words.option.{}", w.id()), visible, w.label());
+                }
+                if resp.clicked() {
+                    set(actions, json!({"words": w.id()}));
+                }
+            }
+        },
+    );
+    app.auto.add("text.captions.style.words", r.response.rect, "Words");
+    let animated = st.words != WordAnimation::Off;
+    if let Some(c) = color_button(app, ui, st.highlight_color, animated, "text.captions.style.highlightColor", tl!("Spoken Word Color")) {
+        set(actions, json!({"highlightColor": c}));
+    }
+    let mut hb = st.highlight_box;
+    let resp = ui.add_enabled(animated, egui::Checkbox::new(&mut hb, tl!("Word Box")));
+    app.auto.add_response("text.captions.style.highlightBox", &resp, "Word Box");
+    if resp.changed() {
+        set(actions, json!({"highlightBox": hb}));
+    }
+    if let Some(c) = color_button(app, ui, st.highlight_box_color, animated && st.highlight_box, "text.captions.style.highlightBoxColor", tl!("Word Box Color"))
+    {
+        set(actions, json!({"highlightBoxColor": c}));
+    }
+    let label = tl!("Word Size");
+    let (resp, v) = committed_drag_value(ui, ("caption-highlight-scale", track), st.highlight_scale * 100.0, |ui, v| {
+        ui.add_enabled(animated, crate::widgets::number_drag(v).range(50.0..=300.0).speed(1.0).prefix(format!("{label} ")).suffix(" %"))
+    });
+    app.auto.add_response("text.captions.style.highlightScale", &resp, label);
+    if let Some(v) = v {
+        set(actions, json!({"highlightScale": v / 100.0}));
+    }
+    let mut pop = st.pop;
+    let resp = ui.add_enabled(animated, egui::Checkbox::new(&mut pop, tl!("Pop")));
+    app.auto.add_response("text.captions.style.pop", &resp, "Pop");
+    if resp.changed() {
+        set(actions, json!({"pop": pop}));
+    }
+    let mut caps = st.uppercase;
+    let resp = ui.checkbox(&mut caps, tl!("All Caps"));
+    app.auto.add_response("text.captions.style.uppercase", &resp, "All Caps");
+    if resp.changed() {
+        set(actions, json!({"uppercase": caps}));
+    }
+    let mut punct = st.hide_punctuation;
+    let resp = ui.checkbox(&mut punct, tl!("Hide Punctuation"));
+    app.auto.add_response("text.captions.style.hidePunctuation", &resp, "Hide Punctuation");
+    if resp.changed() {
+        set(actions, json!({"hidePunctuation": punct}));
+    }
+    const DEFAULT_SHADOW: f32 = 4.0;
+    let mut shadow_on = st.shadow > 0.0;
+    let resp = ui.checkbox(&mut shadow_on, tl!("Shadow"));
+    app.auto.add_response("text.captions.style.shadow", &resp, "Shadow");
+    if resp.changed() {
+        set(actions, json!({"shadow": if shadow_on { DEFAULT_SHADOW } else { 0.0 }}));
+    }
+    let label = tl!("Shadow Distance");
+    let dist = if shadow_on { st.shadow } else { DEFAULT_SHADOW };
+    let (resp, v) = committed_drag_value(ui, ("caption-shadow", track), dist, |ui, v| {
+        ui.add_enabled(shadow_on, crate::widgets::number_drag(v).range(0.5..=64.0).speed(0.2).prefix(format!("{label} ")).suffix(" px"))
+    });
+    app.auto.add_response("text.captions.style.shadowDistance", &resp, label);
+    if let Some(v) = v {
+        set(actions, json!({"shadow": v}));
+    }
+    if let Some(c) = color_button(app, ui, st.shadow_color, shadow_on, "text.captions.style.shadowColor", tl!("Shadow Color")) {
+        set(actions, json!({"shadowColor": c}));
+    }
+    for (axis, id, label) in [(0usize, "offsetX", tl!("Move X")), (1, "offsetY", tl!("Move Y"))] {
+        let (resp, v) = committed_drag_value(ui, ("caption-offset", track, axis), st.offset[axis] * 100.0, |ui, v| {
+            ui.add(crate::widgets::number_drag(v).range(-100.0..=100.0).speed(0.2).prefix(format!("{label} ")).suffix(" %"))
+        });
+        app.auto.add_response(&format!("text.captions.style.{id}"), &resp, label);
+        if let Some(v) = v {
+            let mut o = st.offset;
+            o[axis] = v / 100.0;
+            set(actions, json!({"offset": o}));
+        }
+    }
 }
 
 fn caption_outline_controls(

@@ -14,9 +14,9 @@ use filmcraft_text::{ParagraphStyle, TextStyle, layout, render};
 
 /// Caption overlays are transient render resources, not source images. Keep one cue from
 /// materialising an unbounded mask or RGBA buffer.
-const MAX_OVERLAY_PIXELS: usize = 16 << 20;
-const MAX_CAPTION_SIZE_1080: f32 = 256.0;
-const MAX_OUTLINE_RADIUS: f32 = 64.0;
+pub(crate) const MAX_OVERLAY_PIXELS: usize = 16 << 20;
+pub(crate) const MAX_CAPTION_SIZE_1080: f32 = 256.0;
+pub(crate) const MAX_OUTLINE_RADIUS: f32 = 64.0;
 
 /// A rendered caption: premultiplied linear-light RGBA f32 pixels at `(x, y)` in the frame.
 #[derive(Clone, Debug, PartialEq)]
@@ -57,19 +57,19 @@ impl Overlay {
 
 /// The caption face: the track's font family (Inter when empty or not installed) in the track's
 /// font style (SemiBold when empty) at `px`.
-fn caption_style(font: &str, font_style: &str, px: f32) -> TextStyle {
+pub(crate) fn caption_style(font: &str, font_style: &str, px: f32) -> TextStyle {
     let family = if font.trim().is_empty() { filmcraft_text::fonts::DEFAULT_FAMILY } else { font.trim() };
     let style = if font_style.trim().is_empty() { "SemiBold" } else { font_style.trim() };
     TextStyle { family: family.into(), style: style.into(), size: px, ..Default::default() }
 }
 
-fn lin(c: [u8; 4]) -> [f32; 4] {
+pub(crate) fn lin(c: [u8; 4]) -> [f32; 4] {
     let a = c[3] as f32 / 255.0;
     [srgb_to_linear(c[0] as f32 / 255.0) * a, srgb_to_linear(c[1] as f32 / 255.0) * a, srgb_to_linear(c[2] as f32 / 255.0) * a, a]
 }
 
 /// Word-wrap one line to `max_w` pixels.
-fn wrap(line: &str, ts: &TextStyle, max_w: f32) -> Vec<String> {
+pub(crate) fn wrap(line: &str, ts: &TextStyle, max_w: f32) -> Vec<String> {
     let mut out = Vec::new();
     let mut cur = String::new();
     for word in line.split(' ') {
@@ -86,7 +86,7 @@ fn wrap(line: &str, ts: &TextStyle, max_w: f32) -> Vec<String> {
 }
 
 /// Placement overrides from WebVTT cue settings.
-fn vtt_overrides(settings: &str) -> (Option<f32>, Option<CaptionAlign>) {
+pub(crate) fn vtt_overrides(settings: &str) -> (Option<f32>, Option<CaptionAlign>) {
     let mut line = None;
     let mut align = None;
     for kv in settings.split_whitespace() {
@@ -243,7 +243,7 @@ fn disc(r: f32) -> Vec<(i32, i32, f32)> {
 /// Only covered pixels contribute (the disc is symmetric, so spreading each covered pixel over
 /// it gives the same maximum as gathering it at every output pixel), and the radius shrinks
 /// until covered pixels times disc offsets fit [`MAX_OUTLINE_WORK`].
-fn dilate(m: &[f32], w: usize, h: usize, r: f32) -> Vec<f32> {
+pub(crate) fn dilate(m: &[f32], w: usize, h: usize, r: f32) -> Vec<f32> {
     let covered = m.iter().filter(|&&v| v > 0.0).count();
     let mut r = r;
     let mut offs = disc(r);
@@ -276,6 +276,9 @@ pub fn track_overlay(track: &CaptionTrack, t: Tick, w: usize, h: usize) -> Optio
         return None;
     }
     let c = track.caption_at(t)?;
+    if crate::words::wants_words(&track.style) {
+        return crate::words::render_caption_at(c, &track.style, w, h, t - c.start);
+    }
     render_caption(c, &track.style, w, h)
 }
 
@@ -290,7 +293,16 @@ mod tests {
     use filmcraft_project::{CaptionFormat, ClipId, TrackId};
 
     fn cap(text: &str) -> Caption {
-        Caption { id: ClipId(1), start: Tick(0), duration: Tick(100), text: text.into(), speaker: None, cue_id: None, settings: String::new() }
+        Caption {
+            id: ClipId(1),
+            start: Tick(0),
+            duration: Tick(100),
+            text: text.into(),
+            speaker: None,
+            cue_id: None,
+            settings: String::new(),
+            words: Vec::new(),
+        }
     }
 
     #[test]

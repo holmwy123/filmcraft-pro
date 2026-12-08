@@ -96,6 +96,72 @@ pub struct CaptionStyle {
     /// Font style within the family (`Regular`, `Medium`, `SemiBold`, `Bold Italic`…), resolved
     /// like graphic text: the nearest weight when the family has no face of that name.
     pub font_style: String,
+    /// FilmCraft Pro: how the words of a caption follow the speech.
+    pub words: WordAnimation,
+    /// The word being spoken: its colour…
+    pub highlight_color: [u8; 4],
+    /// …a box behind it (`highlight_box_color`)…
+    pub highlight_box: bool,
+    pub highlight_box_color: [u8; 4],
+    /// …and its size relative to the other words (1 = the same).
+    pub highlight_scale: f32,
+    /// Each word grows into place over the first tenth of a second it is spoken.
+    pub pop: bool,
+    /// Show every caption in capitals.
+    pub uppercase: bool,
+    /// Hide commas and full stops (keeps apostrophes, question and exclamation marks).
+    pub hide_punctuation: bool,
+    /// Drop shadow: distance in pixels at 1080 lines (0 = none), down and to the right.
+    pub shadow: f32,
+    pub shadow_color: [u8; 4],
+    /// Move the caption block across and down from where `anchor` and `margin` put it, as fractions
+    /// of the frame width and height.
+    pub offset: [f32; 2],
+}
+
+/// How the words of a caption follow the speech ([`Caption::words`] gives their times).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum WordAnimation {
+    /// The whole caption at once.
+    #[default]
+    Off,
+    /// The whole caption, the spoken word highlighted.
+    Highlight,
+    /// Words appear as they are spoken (the spoken word highlighted); the layout doesn't move.
+    Reveal,
+    /// Only the word being spoken.
+    OneWord,
+}
+
+impl WordAnimation {
+    pub const ALL: [WordAnimation; 4] = [WordAnimation::Off, WordAnimation::Highlight, WordAnimation::Reveal, WordAnimation::OneWord];
+    pub fn label(self) -> &'static str {
+        match self {
+            WordAnimation::Off => "Whole Caption",
+            WordAnimation::Highlight => "Highlight Spoken Word",
+            WordAnimation::Reveal => "Reveal Word by Word",
+            WordAnimation::OneWord => "One Word at a Time",
+        }
+    }
+    pub fn id(self) -> &'static str {
+        match self {
+            WordAnimation::Off => "off",
+            WordAnimation::Highlight => "highlight",
+            WordAnimation::Reveal => "reveal",
+            WordAnimation::OneWord => "oneWord",
+        }
+    }
+    pub fn from_id(s: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|w| w.id().eq_ignore_ascii_case(s))
+    }
+}
+
+/// When one word of a caption is spoken, relative to the caption's start.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CaptionWord {
+    pub text: String,
+    pub start: Tick,
+    pub end: Tick,
 }
 
 impl Default for CaptionStyle {
@@ -113,6 +179,17 @@ impl Default for CaptionStyle {
             outline: 0.0,
             outline_color: [0, 0, 0, 255],
             font_style: "SemiBold".into(),
+            words: WordAnimation::Off,
+            highlight_color: [255, 214, 10, 255],
+            highlight_box: false,
+            highlight_box_color: [124, 58, 237, 255],
+            highlight_scale: 1.0,
+            pop: false,
+            uppercase: false,
+            hide_punctuation: false,
+            shadow: 0.0,
+            shadow_color: [0, 0, 0, 160],
+            offset: [0.0, 0.0],
         }
     }
 }
@@ -135,6 +212,9 @@ pub struct Caption {
     /// WebVTT cue settings (`line:90% align:start`…), kept verbatim.
     #[serde(default)]
     pub settings: String,
+    /// FilmCraft Pro: when each word is spoken (from the transcript), for word animation.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub words: Vec<CaptionWord>,
 }
 
 impl Caption {
@@ -344,6 +424,7 @@ mod tests {
                 speaker: None,
                 cue_id: None,
                 settings: String::new(),
+                words: Vec::new(),
             });
         }
         assert_eq!(t.caption_at(Tick(120)).unwrap().text, "c1");
@@ -365,6 +446,7 @@ mod tests {
                 speaker: None,
                 cue_id: None,
                 settings: String::new(),
+                words: Vec::new(),
             });
         }
         let result = std::panic::catch_unwind(|| track.check());

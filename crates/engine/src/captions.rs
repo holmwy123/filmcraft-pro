@@ -441,6 +441,10 @@ fn track_json(s: &Session, t: &CaptionTrack, index: usize) -> Value {
             "align": format!("{:?}", t.style.align).to_lowercase(), "anchor": format!("{:?}", t.style.anchor).to_lowercase(),
             "margin": t.style.margin, "lineSpacing": t.style.line_spacing, "outline": t.style.outline, "outlineColor": hex(t.style.outline_color),
             "fontStyle": t.style.font_style,
+            "words": t.style.words.id(), "highlightColor": hex(t.style.highlight_color), "highlightBox": t.style.highlight_box,
+            "highlightBoxColor": hex(t.style.highlight_box_color), "highlightScale": t.style.highlight_scale, "pop": t.style.pop,
+            "uppercase": t.style.uppercase, "hidePunctuation": t.style.hide_punctuation, "shadow": t.style.shadow,
+            "shadowColor": hex(t.style.shadow_color), "offset": t.style.offset,
         },
         "captions": t.captions.iter().map(|c| caption_json(s, c)).collect::<Vec<_>>(),
     })
@@ -548,7 +552,7 @@ pub fn commands() -> Vec<CommandSpec> {
             "Caption Track Style",
             &[],
             None,
-            r##"{"track":id|"C1","font":str?,"fontStyle":str="SemiBold" (Regular, Medium, Bold…)?,"size":f32?,"color":"#rrggbb[aa]"?,"background":bool?,"backgroundColor":"#rrggbbaa"?,"align":"left|center|right"?,"anchor":"top|middle|bottom"?,"margin":0..0.45 (fraction of frame height)?,"lineSpacing":f32?,"outline":f32?,"outlineColor":str?,"reset":bool?}"##,
+            r##"{"track":id|"C1","font":str?,"fontStyle":str="SemiBold" (Regular, Medium, Bold…)?,"size":f32?,"color":"#rrggbb[aa]"?,"background":bool?,"backgroundColor":"#rrggbbaa"?,"align":"left|center|right"?,"anchor":"top|middle|bottom"?,"margin":0..0.45 (fraction of frame height)?,"lineSpacing":f32?,"outline":f32?,"outlineColor":str?,"words":"off|highlight|reveal|oneWord"?,"highlightColor":str?,"highlightBox":bool?,"highlightBoxColor":str?,"highlightScale":0.5..3?,"pop":bool?,"uppercase":bool?,"hidePunctuation":bool?,"shadow":f32?,"shadowColor":str?,"offset":[x,y] (fractions of the frame)?,"reset":bool?}"##,
             has_caption_track,
             |s, p| {
                 let tid = track_param(s, p).ok_or_else(|| {
@@ -604,6 +608,41 @@ pub fn commands() -> Vec<CommandSpec> {
                         Some("center") => y.align = CaptionAlign::Center,
                         Some(o) => return Err(bad("captions.setStyle", format!("unknown align `{o}`"))),
                         None => {}
+                    }
+                    if let Some(v) = str_p(&p, "words") {
+                        y.words = filmcraft_project::WordAnimation::from_id(v)
+                            .ok_or_else(|| bad("captions.setStyle", format!("unknown words `{v}` (off, highlight, reveal, oneWord)")))?;
+                    }
+                    if let Some(c) = p.get("highlightColor").and_then(parse_color) {
+                        y.highlight_color = c;
+                    }
+                    if let Some(b) = bool_p(&p, "highlightBox") {
+                        y.highlight_box = b;
+                    }
+                    if let Some(c) = p.get("highlightBoxColor").and_then(parse_color) {
+                        y.highlight_box_color = c;
+                    }
+                    if let Some(v) = f64_p(&p, "highlightScale") {
+                        y.highlight_scale = (v as f32).clamp(0.5, 3.0);
+                    }
+                    if let Some(b) = bool_p(&p, "pop") {
+                        y.pop = b;
+                    }
+                    if let Some(b) = bool_p(&p, "uppercase") {
+                        y.uppercase = b;
+                    }
+                    if let Some(b) = bool_p(&p, "hidePunctuation") {
+                        y.hide_punctuation = b;
+                    }
+                    if let Some(v) = f64_p(&p, "shadow") {
+                        y.shadow = (v as f32).clamp(0.0, 64.0);
+                    }
+                    if let Some(c) = p.get("shadowColor").and_then(parse_color) {
+                        y.shadow_color = c;
+                    }
+                    if let Some(o) = p.get("offset").and_then(Value::as_array) {
+                        let f = |i: usize| o.get(i).and_then(Value::as_f64).filter(|v| v.is_finite()).map(|v| (v as f32).clamp(-1.0, 1.0));
+                        y.offset = [f(0).unwrap_or(y.offset[0]), f(1).unwrap_or(y.offset[1])];
                     }
                     match str_p(&p, "anchor") {
                         Some("top") => y.anchor = CaptionAnchor::Top,
