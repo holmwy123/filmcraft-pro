@@ -27,8 +27,6 @@ const RULER_H: f32 = 24.0;
 const CLIP_BAR_H: f32 = 18.0;
 /// Distance between the keyframe navigator's buttons (◀ ◆ ▶).
 const NAV_STEP: f32 = 16.0;
-/// The Y curve of a point parameter's value graph (X uses the accent colour).
-const Y_CURVE: Color32 = Color32::from_rgb(0x60, 0xc0, 0x80);
 /// Properties panel: the keyframe diamonds' column, from a row's right edge (the arrows sit one
 /// [`NAV_STEP`] to either side of it, and a section's reset button above it).
 const PROPS_NAV_X: f32 = 26.0;
@@ -1614,6 +1612,21 @@ pub(crate) fn graph_rows(
     let y_of = |v: f64| area.max.y - ((v - lo) / (hi - lo)) as f32 * area.height();
     let v_of = |y: f32| lo + ((area.max.y - y) / area.height()) as f64 * (hi - lo);
     // The plot used to be hover-only, so a double-click never reached the lane (#1277).
+    // the lock toggle, at the top right of the value graph
+    {
+        let locked = graph_values_locked(ui.ctx());
+        let r = Rect::from_min_size(pos2(vr.max.x - 62.0, area.min.y + 18.0), vec2(56.0, 16.0));
+        let resp = ui.interact(r, egui::Id::unique(("kfg-lock", clip.0, idx, mask, pd.id)), Sense::click());
+        let label = if locked { tl!("Values locked") } else { tl!("Values free") };
+        let rp = ui.painter();
+        rp.rect_stroke(r, 2.0, Stroke::new(1.0, if locked { t.accent } else { t.text_dim }), egui::StrokeKind::Inside);
+        rp.text(r.center(), Align2::CENTER_CENTER, label, Tokens::ui(9.0), if locked { t.accent } else { t.text_dim });
+        app.auto.add(&format!("effectControls.{}.graph.lock", pd.id), r, "Lock keyframe values");
+        let resp = resp.on_hover_text(tl!("Keep keyframe values fixed while you drag handles. Click to let keyframes move up and down."));
+        if resp.clicked() {
+            ui.ctx().data_mut(|d| d.insert_temp(egui::Id::unique("fc-graph-values-locked"), !locked));
+        }
+    }
     let plot = ui.interact(area, egui::Id::unique(("kfg-plot", clip.0, idx, mask, pd.id)), Sense::click());
     if plot.double_clicked()
         && let Some(pos) = plot.interact_pointer_pos()
@@ -1676,8 +1689,8 @@ pub(crate) fn graph_rows(
     let dec = if let ParamKind::Float { decimals, .. } = pd.kind { decimals as usize } else { 1 };
     p.text(pos2(vr.max.x - 30.0, area.min.y + 6.0), Align2::RIGHT_CENTER, format!("{hi:.dec$}"), Tokens::ui(10.0), t.text_dim);
     p.text(pos2(vr.max.x - 30.0, area.max.y - 6.0), Align2::RIGHT_CENTER, format!("{lo:.dec$}"), Tokens::ui(10.0), t.text_dim);
-    p.text(pos2(vr.min.x + 44.0, area.center().y), Align2::LEFT_CENTER, tl!("Value"), Tokens::ui(11.0), t.text_dim);
-    let curve_color = |c: usize| if c == 0 { t.accent } else { Y_CURVE };
+    // FilmCraft Pro: as in Premiere, the value curve is grey; a point's two curves differ in shade.
+    let curve_color = |c: usize| if c == 0 { t.text_dim } else { t.text_dim.gamma_multiply(0.6) };
     if curves > 1 {
         p.text(pos2(vr.min.x + 44.0, area.center().y + 14.0), Align2::LEFT_CENTER, "X", Tokens::ui(10.5), curve_color(0));
         p.text(pos2(vr.min.x + 58.0, area.center().y + 14.0), Align2::LEFT_CENTER, "Y", Tokens::ui(10.5), curve_color(1));
@@ -1706,12 +1719,31 @@ pub(crate) fn graph_rows(
     let vy = |v: f64| varea.center().y - (v / vmax) as f32 * varea.height() / 2.0;
     p.line_segment([pos2(varea.min.x, varea.center().y), pos2(varea.max.x, varea.center().y)], Stroke::new(1.0, t.keyframe_plot_axis));
     let vline: Vec<Pos2> = vel.iter().enumerate().filter(|(_, v)| v.is_finite()).map(|(i, v)| pos2(x_of((i as f32 + 0.5) / n as f32), vy(*v))).collect();
-    p.add(egui::Shape::line(vline, Stroke::new(1.2, Color32::from_rgb(0xd0, 0xa0, 0x40))));
-    p.text(pos2(velr.min.x + 44.0, varea.center().y), Align2::LEFT_CENTER, tl!("Velocity"), Tokens::ui(11.0), t.text_dim);
-    p.text(pos2(velr.max.x - 30.0, varea.min.y + 6.0), Align2::RIGHT_CENTER, format!("{vmax:.1}/s"), Tokens::ui(10.0), t.text_dim);
+    p.add(egui::Shape::line(vline, Stroke::new(1.2, t.text_dim)));
+    // "Velocity: 0.6 / second", the speed at the playhead, as Premiere labels it
+    let at_playhead = {
+        let f = ((app.session.playhead().0 - it.start.0) as f64 / dur).clamp(0.0, 1.0);
+        let i = ((f * (vel.len().max(1) - 1) as f64).round() as usize).min(vel.len().saturating_sub(1));
+        vel.get(i).copied().filter(|v| v.is_finite()).map(f64::abs).unwrap_or(0.0)
+    };
+    p.text(
+        pos2(velr.min.x + 44.0, varea.center().y),
+        Align2::LEFT_CENTER,
+        tlf!("Velocity: {v} / second", v = format!("{at_playhead:.1}")),
+        Tokens::ui(11.0),
+        t.text_dim,
+    );
+    p.text(pos2(velr.max.x - 30.0, varea.min.y + 6.0), Align2::RIGHT_CENTER, format!("{vmax:.1}"), Tokens::ui(10.0), t.text_dim);
+    p.text(pos2(velr.max.x - 30.0, varea.max.y - 6.0), Align2::RIGHT_CENTER, format!("-{vmax:.1}"), Tokens::ui(10.0), t.text_dim);
     let p = p.clone();
     // keyframes + handles
-    draw_graph_keyframes(app, ui, &p, clip, idx, mask, pd, param, it, lane, lo, hi, area, actions, keys);
+    draw_graph_keyframes(app, ui, &p, clip, idx, mask, pd, param, it, lane, lo, hi, area, varea, actions, keys);
+}
+
+/// FilmCraft Pro: whether the graph keeps keyframe values where they are (on by default): the
+/// handles still move, but a vertical drag cannot nudge a value by accident.
+fn graph_values_locked(ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp::<bool>(egui::Id::unique("fc-graph-values-locked"))).unwrap_or(true)
 }
 
 /// One parameter's keyframe diamonds on its graph, with the Bezier influence handles.
@@ -1730,6 +1762,7 @@ fn draw_graph_keyframes(
     lo: f64,
     hi: f64,
     area: Rect,
+    varea: Rect,
     actions: &mut Vec<(String, Value)>,
     keys: &mut Interaction,
 ) {
@@ -1763,7 +1796,7 @@ fn draw_graph_keyframes(
             }
             let id = egui::Id::unique(("kfg", clip.0, idx, mask, pd.id, k.time.0));
             let id = if ci == 0 { id } else { id.with(ci) };
-            let dy: f32 = ui.data(|d| d.get_temp(id)).unwrap_or(0.0);
+            let dy: f32 = if graph_values_locked(ui.ctx()) { 0.0 } else { ui.data(|d| d.get_temp(id)).unwrap_or(0.0) };
             let c = pos2(x_of(f), y_of(v) + dy);
             let r = Rect::from_center_size(c, vec2(10.0, 10.0));
             let resp = ui.interact(r.expand(2.0), id, Sense::click_and_drag());
@@ -1788,9 +1821,12 @@ fn draw_graph_keyframes(
                 let hid = id.with(if side > 0.0 { "out" } else { "in" });
                 let hdx: f32 = ui.data(|d| d.get_temp(hid)).unwrap_or(0.0);
                 let hx = c.x + side * (infl * seg + hdx * side).clamp(seg * 0.01, seg);
-                let hp = pos2(hx, c.y);
-                p.line_segment([c, hp], Stroke::new(1.0, t.plot_handle_dim));
-                p.circle_filled(hp, 3.5, t.keyframe_handle);
+                // FilmCraft Pro: as in Premiere the ease handles sit on the velocity graph's centre
+                // axis and move only sideways, so they never change the keyframe's value.
+                let kp = pos2(c.x, varea.center().y);
+                let hp = pos2(hx, kp.y);
+                p.line_segment([kp, hp], Stroke::new(1.5, t.accent));
+                p.circle_stroke(hp, 3.5, Stroke::new(1.2, t.accent));
                 let hr = ui.interact(Rect::from_center_size(hp, vec2(10.0, 10.0)), hid.with("h"), Sense::drag());
                 let cancelled = graph_drag_cancelled(ui, &hr);
                 if hr.dragged_by(egui::PointerButton::Primary) && !cancelled {
@@ -1809,9 +1845,10 @@ fn draw_graph_keyframes(
                     ));
                 }
             }
-            p.circle_filled(c, 4.5, if resp.dragged_by(egui::PointerButton::Primary) { t.hot_text } else { t.plot_handle });
+            let marker = Rect::from_center_size(c, vec2(7.0, 7.0));
+            p.rect_filled(marker, 0.0, if resp.dragged_by(egui::PointerButton::Primary) { t.hot_text } else { t.accent });
             let cancelled = graph_drag_cancelled(ui, &resp);
-            if resp.dragged_by(egui::PointerButton::Primary) && !cancelled {
+            if resp.dragged_by(egui::PointerButton::Primary) && !cancelled && !graph_values_locked(ui.ctx()) {
                 let ny = graph_drag_offset(ui, &resp, vec2(0.0, dy)).y;
                 ui.data_mut(|d| d.insert_temp(id, ny));
                 p.text(c + vec2(8.0, -10.0), Align2::LEFT_BOTTOM, format!("{:.dec$}", v_of(c.y)), Tokens::ui(10.5), t.hot_text);
@@ -1819,7 +1856,7 @@ fn draw_graph_keyframes(
             // egui ends a drag on Escape: that stop abandons it (#580)
             if cancelled {
                 ui.data_mut(|d| d.remove::<f32>(id));
-            } else if resp.drag_stopped_by(egui::PointerButton::Primary) {
+            } else if resp.drag_stopped_by(egui::PointerButton::Primary) && !graph_values_locked(ui.ctx()) {
                 ui.data_mut(|d| d.remove::<f32>(id));
                 let nv = v_of(c.y);
                 let nv = if let ParamKind::Float { min, max, .. } = pd.kind { nv.clamp(min, max) } else { nv };
@@ -2081,6 +2118,8 @@ mod graph_drag_tests {
             let app = FilmcraftApp::new(session);
             let ctx = egui::Context::default();
             crate::theme::install(&ctx, &app.tokens);
+            // these tests drag keyframes up and down, which the graph's lock (on by default) stops
+            ctx.data_mut(|d| d.insert_temp(egui::Id::unique("fc-graph-values-locked"), false));
             Self { app, ctx, clip, time: 0.0, param }
         }
 
@@ -2110,15 +2149,17 @@ mod graph_drag_tests {
                 run(&mut self.app, ui.ctx(), actions);
             });
             out.textures_delta.clear();
-            fn first_circle(shape: &egui::Shape, radius: f32) -> Option<Pos2> {
+            // the keyframe is a 7 x 7 square; its influence handle a ring of radius 3.5
+            fn first_marker(shape: &egui::Shape, square: bool) -> Option<Pos2> {
                 match shape {
-                    egui::Shape::Circle(circle) if circle.radius == radius => Some(circle.center),
-                    egui::Shape::Vec(shapes) => shapes.iter().find_map(|shape| first_circle(shape, radius)),
+                    egui::Shape::Rect(r) if square && r.rect.size() == vec2(7.0, 7.0) => Some(r.rect.center()),
+                    egui::Shape::Circle(c) if !square && c.radius == 3.5 => Some(c.center),
+                    egui::Shape::Vec(shapes) => shapes.iter().find_map(|shape| first_marker(shape, square)),
                     _ => None,
                 }
             }
-            [4.5, 3.5].map(|radius| {
-                out.shapes.iter().find_map(|shape| first_circle(&shape.shape, radius)).expect("scalar keyframe and outgoing influence are painted")
+            [true, false].map(|square| {
+                out.shapes.iter().find_map(|shape| first_marker(&shape.shape, square)).expect("scalar keyframe and outgoing influence are painted")
             })
         }
     }
@@ -2263,6 +2304,27 @@ mod graph_drag_tests {
                 assert_eq!(d.undo_len(), undo + 1);
             }
         }
+    }
+
+    /// FilmCraft Pro: with the lock on (its default) a vertical drag cannot change a keyframe's
+    /// value, while the ease handle on the velocity axis still moves.
+    #[test]
+    fn locked_graph_keeps_keyframe_values_but_handles_still_move() {
+        let mut d = Driver::new();
+        d.ctx.data_mut(|dd| dd.insert_temp(egui::Id::unique("fc-graph-values-locked"), true));
+        let before = d.param();
+        let [key, handle] = d.frame(vec![]);
+        d.frame(vec![egui::Event::PointerMoved(key), button(key, true)]);
+        d.frame(vec![egui::Event::PointerMoved(key - vec2(0.0, 30.0))]);
+        d.frame(vec![button(key - vec2(0.0, 30.0), false)]);
+        d.frame(vec![]);
+        assert_eq!(d.param().keyframes[0].value, before.keyframes[0].value, "locked: the value stays");
+        d.frame(vec![egui::Event::PointerMoved(handle), button(handle, true)]);
+        d.frame(vec![egui::Event::PointerMoved(handle + vec2(20.0, 0.0))]);
+        d.frame(vec![button(handle + vec2(20.0, 0.0), false)]);
+        d.frame(vec![]);
+        assert!(d.param().keyframes[0].out_influence > before.keyframes[0].out_influence, "the handle still eases");
+        assert_eq!(d.param().keyframes[0].value, before.keyframes[0].value);
     }
 
     /// #239: Position (a point) has graphs too; dragging its X keyframe moves only X, in one undo step.

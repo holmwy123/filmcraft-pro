@@ -289,7 +289,16 @@ fn wheel_scroll(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect, layout: &
             let anchor_t = layout.tick_at(p.x).seconds();
             let v = &mut app.ui.timeline;
             v.target_pps = (v.target_pps * f).clamp(min_pps(seq.duration().seconds(), app.last_timeline_width), 24_000.0);
-            app.tl.zoom_anchor = Some((anchor_t, p.x));
+            if w.alt {
+                // FilmCraft Pro: a modifier + wheel zoom lands at once, with no easing, so each
+                // notch is snappy (a pinch and the zoom keys and bar keep their easing).
+                v.pps = v.target_pps;
+                v.scroll = (anchor_t - (p.x - layout.content.min.x) as f64 / v.pps).max(0.0);
+                v.target_scroll = v.scroll;
+                app.tl.zoom_anchor = None;
+            } else {
+                app.tl.zoom_anchor = Some((anchor_t, p.x));
+            }
         } else if w.delta != egui::Vec2::ZERO {
             let wheel_sideways = (app.session.prefs.timeline.mouse_scrolling == "horizontal") != w.command;
             let sideways = if w.delta.x.abs() > w.delta.y.abs() {
