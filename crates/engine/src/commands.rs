@@ -4330,6 +4330,7 @@ fn build() -> Vec<CommandSpec> {
     v.extend(crate::graphic_templates::commands());
     v.extend(crate::shortcuts::commands());
     v.extend(crate::watch_folders::commands());
+    v.extend(crate::library::commands());
     v.extend(crate::relink::commands());
     v.extend(crate::proxies::commands());
     v.extend(crate::project_manager::commands());
@@ -4633,7 +4634,7 @@ fn param_value_to_json(value: &ParamValue) -> Value {
     }
 }
 
-fn copy_selection(s: &mut Session) {
+pub(crate) fn copy_selection(s: &mut Session) {
     let Some(q) = s.active_sequence() else { return };
     let sel = with_links(s, &s.state.selection);
     let min = sel.iter().filter_map(|c| q.find_item(*c).map(|(_, i)| i.start)).min().unwrap_or_default();
@@ -4714,7 +4715,7 @@ fn cut_range(q: &filmcraft_project::Sequence, tracks: &[TrackId], range: TimeRan
 /// Paste the clipboard at the playhead (`insert` ripples later clips right instead of
 /// overwriting). Caption clipboards go to the caption track. Pasted clips get fresh ids, links
 /// and groups of their own, are selected, and the playhead moves to their end.
-fn paste(s: &mut Session, insert: bool) -> Result<Value> {
+pub(crate) fn paste(s: &mut Session, insert: bool) -> Result<Value> {
     if !s.state.caption_clipboard.is_empty() {
         return crate::captions::paste(s, insert);
     }

@@ -847,6 +847,11 @@ pub fn invoke_command(app: &mut FilmcraftApp, ctx: &egui::Context, id: &str, mut
         crate::panels::settings::set_theme(app, ctx, k);
         return Ok(Value::Null);
     }
+    // Clip ▸ Insert from Library (FilmCraft Pro)
+    if let Some(i) = id.strip_prefix("library.insert.") {
+        let name = i.parse::<usize>().ok().and_then(|i| filmcraft_engine::library::names(&app.session).get(i).cloned()).ok_or("no such library entry")?;
+        return invoke(app, ctx, "library.insert", json!({"name": name}));
+    }
     // File ▸ Open Recent
     if let Some(i) = id.strip_prefix("file.openRecent.") {
         let path = i.parse::<usize>().ok().and_then(|i| app.session.prefs.general.recent_projects.get(i).cloned()).ok_or("no such recent project")?;
@@ -1220,7 +1225,26 @@ pub fn menu_items(app: &FilmcraftApp) -> Vec<MenuItem> {
     }
     crate::panels::workspaces::menu(app, &mut v);
     open_recent(&mut v, &app.session, |n| app.ui.language.tr(n).to_string());
+    library_menu(&mut v, &app.session, |n| app.ui.language.tr(n).to_string());
     v
+}
+
+/// FilmCraft Pro: Clip ▸ Insert from Library, after Save to Library: the library's entries,
+/// each put in at the playhead. The submenu says so when the library is empty.
+fn library_menu(items: &mut Vec<MenuItem>, session: &filmcraft_engine::Session, tr: impl Fn(&str) -> String) {
+    let Some(at) = items.iter().position(|it| it.id == "library.save") else { return };
+    let path: Vec<String> = vec!["Clip".into(), tr("Insert from Library")];
+    let names = filmcraft_engine::library::names(session);
+    let can = session.active_sequence().is_some();
+    let mut sub: Vec<MenuItem> = names
+        .iter()
+        .enumerate()
+        .map(|(i, n)| MenuItem { id: format!("library.insert.{i}"), label: n.clone(), path: path.clone(), shortcut: None, enabled: can, checked: None })
+        .collect();
+    if sub.is_empty() {
+        sub.push(MenuItem { id: "library.empty".into(), label: tr("Library Is Empty"), path, shortcut: None, enabled: false, checked: None });
+    }
+    items.splice(at + 1..at + 1, sub);
 }
 
 /// Checkmark state of the engine's on/off menu commands (`{"on":bool?}`, toggled when invoked from a

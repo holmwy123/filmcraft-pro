@@ -202,6 +202,8 @@ pub struct Preferences {
     pub integrations: craft_control::agents::AgentSettings,
     /// FilmCraft Pro: a project for each new video folder, made when FilmCraft opens.
     pub auto_projects: crate::auto_projects::AutoProjectPrefs,
+    /// FilmCraft Pro: where library entries are kept.
+    pub library: crate::library::LibraryPrefs,
 }
 
 impl Default for Preferences {
@@ -231,6 +233,7 @@ impl Default for Preferences {
             media_browser: Default::default(),
             integrations: Default::default(),
             auto_projects: Default::default(),
+            library: Default::default(),
         }
     }
 }
