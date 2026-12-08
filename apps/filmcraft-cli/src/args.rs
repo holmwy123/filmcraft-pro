@@ -27,6 +27,8 @@ const VALUED: &[&str] = &[
     "--root",
     "--clips-folder",
     "--interval",
+    "--psd-dir",
+    "--project-dir",
 ];
 
 #[derive(Debug, Default)]

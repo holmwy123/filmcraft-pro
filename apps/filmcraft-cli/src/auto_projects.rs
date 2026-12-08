@@ -5,8 +5,8 @@
 //! Other sections (`3) Video Frames`) and, inside a section, folders whose names contain
 //! "Finished" (`1) Finished Long Form`: done videos, filed by hand) are left alone. Only video
 //! folders that appear after the first run are set up: the first run notes the ones already
-//! there and makes nothing. For each new video folder it makes, named after the folder and saved
-//! inside it:
+//! there and makes nothing. For each new video folder it makes, named after the folder, in
+//! `--psd-dir` and `--project-dir` (both default to the video folder itself):
 //!
 //! - a thumbnail canvas `<name>.psd` (1920×1080 at 300 ppi, a white Background layer), at once;
 //! - a FilmCraft project `<name>.fcproj` once the folder holds video and the files have stopped
@@ -32,6 +32,10 @@ pub(crate) struct Options {
     pub root: PathBuf,
     pub clips_folder: String,
     pub thumbnail: (u32, u32, f64),
+    /// Where thumbnails go; `None`: in the video folder.
+    pub psd_dir: Option<PathBuf>,
+    /// Where FilmCraft projects go; `None`: in the video folder.
+    pub project_dir: Option<PathBuf>,
     pub watch: bool,
     pub interval: std::time::Duration,
 }
@@ -156,6 +160,19 @@ fn write_project(path: &Path, name: &str, media: &[PathBuf]) -> Result<Value, St
     Ok(json!({"width": v.width, "height": v.height, "fps": fps, "media": media.len()}))
 }
 
+/// Where a new file for the video folder goes: `<dir>/<name>.<ext>`, or `<name> (<channel>).<ext>`
+/// when another channel's video of the same name already has that file.
+fn destination(dir: Option<&Path>, folder: &Path, name: &str, ext: &str) -> PathBuf {
+    let Some(dir) = dir else { return folder.join(format!("{name}.{ext}")) };
+    let plain = dir.join(format!("{name}.{ext}"));
+    if !plain.exists() {
+        return plain;
+    }
+    // <channel>/<clips folder>/<section>/<video>
+    let channel = folder.ancestors().nth(3).and_then(|c| c.file_name()).map(|c| c.to_string_lossy().into_owned()).unwrap_or_default();
+    dir.join(format!("{name} ({channel}).{ext}"))
+}
+
 /// One pass over the folders. `sizes` carries each folder's media size from the last pass: a
 /// project waits until it is unchanged (the footage has finished copying), unless `settled`.
 fn scan(opts: &Options, state: &mut State, sizes: &mut BTreeMap<String, u64>, settled: bool) -> Vec<Value> {
@@ -164,7 +181,7 @@ fn scan(opts: &Options, state: &mut State, sizes: &mut BTreeMap<String, u64>, se
         let key = folder.to_string_lossy().into_owned();
         let Some(name) = folder.file_name().map(|n| n.to_string_lossy().into_owned()) else { continue };
         if !state.psd.contains(&key) {
-            let psd = folder.join(format!("{name}.psd"));
+            let psd = destination(opts.psd_dir.as_deref(), &folder, &name, "psd");
             if !psd.exists() {
                 match write_thumbnail(&psd, opts.thumbnail) {
                     Ok(()) => log.push(json!({"made": psd.to_string_lossy()})),
@@ -179,7 +196,7 @@ fn scan(opts: &Options, state: &mut State, sizes: &mut BTreeMap<String, u64>, se
         if state.project.contains(&key) {
             continue;
         }
-        let project = folder.join(format!("{name}.fcproj"));
+        let project = destination(opts.project_dir.as_deref(), &folder, &name, "fcproj");
         if project.exists() {
             state.project.insert(key);
             continue;
@@ -208,6 +225,9 @@ fn scan(opts: &Options, state: &mut State, sizes: &mut BTreeMap<String, u64>, se
 pub(crate) fn run(opts: &Options) -> Result<(), String> {
     if !opts.root.is_dir() {
         return Err(format!("{} is not a folder", opts.root.display()));
+    }
+    for dir in [&opts.psd_dir, &opts.project_dir].into_iter().flatten() {
+        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     }
     let first_run = !opts.root.join(STATE_FILE).exists();
     let mut state = State::load(&opts.root);
@@ -238,7 +258,15 @@ mod tests {
     use super::*;
 
     fn opts(root: &Path) -> Options {
-        Options { root: root.into(), clips_folder: "Video Clips".into(), thumbnail: (64, 36, 300.0), watch: false, interval: std::time::Duration::ZERO }
+        Options {
+            root: root.into(),
+            clips_folder: "Video Clips".into(),
+            thumbnail: (64, 36, 300.0),
+            psd_dir: None,
+            project_dir: None,
+            watch: false,
+            interval: std::time::Duration::ZERO,
+        }
     }
 
     #[test]
@@ -278,6 +306,26 @@ mod tests {
         assert!(!clips.join("1) Long Form").join("1) Finished Long Form").join("1) Finished Long Form.psd").exists(), "Finished is not a video");
         assert!(std::fs::read_dir(&frames).unwrap().next().is_none(), "Video Frames is not looked at");
         assert!(std::fs::read_dir(&finished).unwrap().next().is_none(), "nothing inside Finished");
+    }
+
+    #[test]
+    fn files_go_to_the_project_folders_and_same_names_stay_apart() {
+        let dir = tempfile::tempdir().unwrap();
+        let psds = dir.path().join("Project Folders").join("Photoshop");
+        let mut o = opts(&dir.path().join("Channels"));
+        o.psd_dir = Some(psds.clone());
+        for channel in ["brickstudios", "Salience"] {
+            std::fs::create_dir_all(dir.path().join("Channels").join(channel).join("Video Clips").join("2) Shorts")).unwrap();
+        }
+        run(&o).unwrap();
+        for channel in ["brickstudios", "Salience"] {
+            std::fs::create_dir_all(dir.path().join("Channels").join(channel).join("Video Clips").join("2) Shorts").join("Same Name")).unwrap();
+        }
+        run(&o).unwrap();
+        let mut made: Vec<String> = std::fs::read_dir(&psds).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        made.sort();
+        assert_eq!(made.len(), 2, "one thumbnail each, in the Photoshop folder: {made:?}");
+        assert!(made.iter().any(|m| m == "Same Name.psd") && made.iter().any(|m| m.starts_with("Same Name (")), "{made:?}");
     }
 
     #[test]
