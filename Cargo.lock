@@ -5362,6 +5362,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "filmcraft-selfupdate"
+version = "0.21.1"
+dependencies = [
+ "rustls",
+ "rustls-rustcrypto",
+ "serde_json",
+ "ureq 3.5.0",
+]
+
+[[package]]
 name = "filmcraft-speech"
 version = "0.21.1"
 dependencies = [
@@ -5468,6 +5478,7 @@ dependencies = [
  "filmcraft-project",
  "filmcraft-render",
  "filmcraft-scopes",
+ "filmcraft-selfupdate",
  "filmcraft-testkit",
  "filmcraft-text",
  "filmcraft-time",

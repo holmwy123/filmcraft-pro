@@ -1,0 +1,16 @@
+[package]
+name = "filmcraft-selfupdate"
+description = "Finds, downloads and installs newer Windows builds from this fork's GitHub releases (private repository, signed in through a token)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+serde_json = { workspace = true }
+ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "platform-verifier"] }
+rustls = { version = "0.23", default-features = false }
+rustls-rustcrypto = { version = "0.0.2-alpha" }

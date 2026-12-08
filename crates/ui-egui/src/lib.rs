@@ -55,6 +55,8 @@ mod legacy_dropdown;
 /// Thumbnail textures kept before the least recently used are freed (each is up to 320 px wide).
 const MAX_THUMB_TEXTURES: usize = 512;
 
+#[cfg(not(target_arch = "wasm32"))]
+mod fork_update_ui;
 pub mod frames;
 pub mod framework;
 pub mod graphics_notice;

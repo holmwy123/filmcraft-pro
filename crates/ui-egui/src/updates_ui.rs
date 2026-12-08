@@ -12,6 +12,9 @@ use craft_update::stack_dialogs::{CheckChoice, UpdateCheckDialog};
 use craft_update::updater::{Action, Status, Updater};
 
 pub(crate) struct Runtime {
+    /// Updates from this fork's releases, in a build the workflow numbered (they replace `updater`).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fork: crate::fork_update_ui::ForkUpdate,
     #[cfg(not(target_arch = "wasm32"))]
     updater: Updater,
     /// The update prompt and the check result dialog.
@@ -19,7 +22,7 @@ pub(crate) struct Runtime {
     dialogs: DialogHost,
     /// The desktop app turns the check at start on; tests and the web build leave it off.
     #[cfg(not(target_arch = "wasm32"))]
-    startup_check: bool,
+    pub(crate) startup_check: bool,
     /// The Nightly channel is updated by ArtCraft Launcher, never by this app's updater.
     #[cfg(not(target_arch = "wasm32"))]
     disabled: bool,
@@ -34,6 +37,8 @@ pub(crate) struct Runtime {
 impl Default for Runtime {
     fn default() -> Self {
         Self {
+            #[cfg(not(target_arch = "wasm32"))]
+            fork: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
             updater: Updater::new(&crate::UPDATE_APP, env!("CARGO_PKG_VERSION")),
             #[cfg(not(target_arch = "wasm32"))]
@@ -70,6 +75,10 @@ impl FilmcraftApp {
 pub(crate) fn check(app: &mut FilmcraftApp) -> Result<Value, String> {
     #[cfg(not(target_arch = "wasm32"))]
     {
+        if crate::fork_update_ui::active() {
+            let _ = crate::fork_update_ui::check(app);
+            return Ok(Value::Null);
+        }
         if app.updates_rt.disabled {
             return Err("Updates are managed by ArtCraft Launcher.".into());
         }
@@ -90,6 +99,9 @@ pub(crate) fn check(app: &mut FilmcraftApp) -> Result<Value, String> {
 pub(crate) fn tick(app: &mut FilmcraftApp, ctx: &egui::Context) {
     #[cfg(not(target_arch = "wasm32"))]
     {
+        if crate::fork_update_ui::active() {
+            return crate::fork_update_ui::tick(app);
+        }
         let rt = &mut app.updates_rt;
         rt.repaint = Some(ctx.clone());
         if rt.disabled {
@@ -110,6 +122,9 @@ pub(crate) fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui) {
     let ctx = ui.ctx().clone();
     #[cfg(not(target_arch = "wasm32"))]
     {
+        if crate::fork_update_ui::active() {
+            return crate::fork_update_ui::show(app, &ctx);
+        }
         if app.updates_rt.disabled {
             return;
         }
