@@ -1,0 +1,6 @@
+asset: crates/segment/tests/fixtures/sam2_small_image_io.safetensors
+title: SAM 2 reference fixture (a small SAM 2.1 with random weights and its outputs)
+author: FilmCraft contributors
+source: Original work. Random weights (torch seed 0) for a reduced SAM 2.1 configuration, run through Meta's SAM 2 reference code (https://github.com/facebookresearch/sam2, commit 2b90b9f5ceec, Apache-2.0) by gen_fixtures.py; contains no released model weights
+license: MIT OR Apache-2.0
+added: 2026-12-07
