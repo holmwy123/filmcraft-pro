@@ -160,17 +160,10 @@ fn write_project(path: &Path, name: &str, media: &[PathBuf]) -> Result<Value, St
     Ok(json!({"width": v.width, "height": v.height, "fps": fps, "media": media.len()}))
 }
 
-/// Where a new file for the video folder goes: `<dir>/<name>.<ext>`, or `<name> (<channel>).<ext>`
-/// when another channel's video of the same name already has that file.
+/// Where a new file for the video folder goes: `<dir>/<name>.<ext>` (the video folder itself
+/// without a `dir`). A file already there is never replaced.
 fn destination(dir: Option<&Path>, folder: &Path, name: &str, ext: &str) -> PathBuf {
-    let Some(dir) = dir else { return folder.join(format!("{name}.{ext}")) };
-    let plain = dir.join(format!("{name}.{ext}"));
-    if !plain.exists() {
-        return plain;
-    }
-    // <channel>/<clips folder>/<section>/<video>
-    let channel = folder.ancestors().nth(3).and_then(|c| c.file_name()).map(|c| c.to_string_lossy().into_owned()).unwrap_or_default();
-    dir.join(format!("{name} ({channel}).{ext}"))
+    dir.unwrap_or(folder).join(format!("{name}.{ext}"))
 }
 
 /// One pass over the folders. `sizes` carries each folder's media size from the last pass: a
@@ -309,23 +302,17 @@ mod tests {
     }
 
     #[test]
-    fn files_go_to_the_project_folders_and_same_names_stay_apart() {
+    fn files_go_to_the_project_folders_by_plain_name() {
         let dir = tempfile::tempdir().unwrap();
         let psds = dir.path().join("Project Folders").join("Photoshop");
         let mut o = opts(&dir.path().join("Channels"));
         o.psd_dir = Some(psds.clone());
-        for channel in ["brickstudios", "Salience"] {
-            std::fs::create_dir_all(dir.path().join("Channels").join(channel).join("Video Clips").join("2) Shorts")).unwrap();
-        }
+        let shorts = dir.path().join("Channels").join("brickstudios").join("Video Clips").join("2) Shorts");
+        std::fs::create_dir_all(&shorts).unwrap();
         run(&o).unwrap();
-        for channel in ["brickstudios", "Salience"] {
-            std::fs::create_dir_all(dir.path().join("Channels").join(channel).join("Video Clips").join("2) Shorts").join("Same Name")).unwrap();
-        }
+        std::fs::create_dir_all(shorts.join("Lego Zoetrope")).unwrap();
         run(&o).unwrap();
-        let mut made: Vec<String> = std::fs::read_dir(&psds).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
-        made.sort();
-        assert_eq!(made.len(), 2, "one thumbnail each, in the Photoshop folder: {made:?}");
-        assert!(made.iter().any(|m| m == "Same Name.psd") && made.iter().any(|m| m.starts_with("Same Name (")), "{made:?}");
+        assert!(psds.join("Lego Zoetrope.psd").exists(), "named after the video folder, in the Photoshop folder");
     }
 
     #[test]
