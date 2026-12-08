@@ -335,7 +335,10 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
     // scrollbar sits at the panel's right edge (#643)
     let mut bui = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_max(body.min, pos2(lane.max.x, body.max.y))).id_salt("ec-body"));
     bui.set_clip_rect(Rect::from_min_max(body.min, pos2(rect.max.x, body.max.y)));
-    let scroll_out = egui::ScrollArea::vertical().id_salt("ec-scroll").auto_shrink([false, false]).show(&mut bui, |bui| {
+    // an Alt + wheel over the keyframe area zooms it (`zoom_input`); the rows must not scroll too
+    let alt_over_lane = ui.input(|i| i.modifiers.alt) && ui.ctx().pointer_hover_pos().is_some_and(|p| lane.contains(p));
+    let source = egui::scroll_area::ScrollSource { mouse_wheel: !alt_over_lane, ..Default::default() };
+    let scroll_out = egui::ScrollArea::vertical().id_salt("ec-scroll").scroll_source(source).auto_shrink([false, false]).show(&mut bui, |bui| {
         for (clip, it, kind) in &clips {
             let clip = *clip;
             // The playhead's media time is the whole clip's, wherever the zoomed area shows.
@@ -1580,6 +1583,48 @@ pub(crate) fn graph_rows(
     };
     let x_of = |f: f32| lane.min.x + f * lane.width();
     // samples: one row of curve values per sample (a point's NaN "auto" coordinate is skipped)
+    // The drags in progress show on both graphs as they happen, not when the mouse is let go:
+    // the curve is sampled from a copy of the parameter that already holds the dragged values.
+    let live = {
+        let mut live = param.clone();
+        let prev = ui.data(|d| d.get_temp::<(f64, f64, u64)>(egui::Id::unique(("kfg-range", clip.0, idx, mask, pd.id))));
+        let area_h = 102.0_f64;
+        for i in 0..live.keyframes.len() {
+            let time = live.keyframes[i].time;
+            let id = egui::Id::unique(("kfg", clip.0, idx, mask, pd.id, time.0));
+            let f = lane_fraction(it, time);
+            if let Some((a, b, _)) = prev {
+                let comps = graph_components(&live.keyframes[i].value).len();
+                for ci in 0..comps {
+                    let cid = if ci == 0 { id } else { id.with(ci) };
+                    let dy: f32 = ui.data(|d| d.get_temp(cid)).unwrap_or(0.0);
+                    if dy != 0.0 && !graph_values_locked(ui.ctx()) {
+                        let dv = -f64::from(dy) / area_h * (b - a);
+                        match &mut live.keyframes[i].value {
+                            ParamValue::Float(v) => *v += dv,
+                            ParamValue::Vec2(v) if ci == 0 => v.x += dv,
+                            ParamValue::Vec2(v) => v.y += dv,
+                            _ => {}
+                        }
+                    }
+                }
+            }
+            for (side, nb) in
+                [(1.0f32, live.keyframes.get(i + 1).map(|k| k.time)), (-1.0f32, i.checked_sub(1).and_then(|j| live.keyframes.get(j)).map(|k| k.time))]
+            {
+                let hid = id.with(if side > 0.0 { "out" } else { "in" });
+                let hdx: f32 = ui.data(|d| d.get_temp(hid)).unwrap_or(0.0);
+                let Some(nb) = nb.filter(|_| hdx != 0.0) else { continue };
+                let seg = (x_of(lane_fraction(it, nb)) - x_of(f)).abs().max(1.0);
+                let k = &mut live.keyframes[i];
+                let infl = if side > 0.0 { &mut k.out_influence } else { &mut k.in_influence };
+                *infl = ((*infl as f32 * seg + hdx * side) / seg).clamp(0.01, 1.0) as f64;
+                k.interp = leg_interp(k.interp, side > 0.0);
+            }
+        }
+        live
+    };
+    let (param_now, param) = (param, &live);
     let n = (lane.width() / 2.0).max(8.0) as usize;
     let vals: Vec<Vec<f64>> = (0..=n).map(|i| graph_components(&param.value_at(to_media(i as f64 / n as f64)))).collect();
     let curves = graph_components(&param.value).len();
@@ -1737,7 +1782,20 @@ pub(crate) fn graph_rows(
     p.text(pos2(velr.max.x - 30.0, varea.max.y - 6.0), Align2::RIGHT_CENTER, format!("-{vmax:.1}"), Tokens::ui(10.0), t.text_dim);
     let p = p.clone();
     // keyframes + handles
-    draw_graph_keyframes(app, ui, &p, clip, idx, mask, pd, param, it, lane, lo, hi, area, varea, actions, keys);
+    draw_graph_keyframes(app, ui, &p, clip, idx, mask, pd, param_now, it, lane, lo, hi, area, varea, actions, keys);
+}
+
+/// FilmCraft Pro: the interpolation a keyframe takes when one of its legs is dragged, so a Linear
+/// keyframe becomes a custom ease with no menu: its outgoing leg makes it Ease Out, its incoming
+/// leg Ease In, and both (or a Bezier already) keep it Bezier.
+fn leg_interp(current: filmcraft_project::Interpolation, outgoing: bool) -> filmcraft_project::Interpolation {
+    use filmcraft_project::Interpolation as I;
+    match (current, outgoing) {
+        (I::Linear, true) | (I::EaseOut, true) => I::EaseOut,
+        (I::Linear, false) | (I::EaseIn, false) => I::EaseIn,
+        (I::EaseIn, true) | (I::EaseOut, false) => I::Bezier,
+        (other, _) => other,
+    }
 }
 
 /// FilmCraft Pro: whether the graph keeps keyframe values where they are (on by default): the
@@ -1785,10 +1843,10 @@ fn draw_graph_keyframes(
         if !(-0.01..=1.01).contains(&f) {
             continue;
         }
-        let eases_out =
-            !matches!(k.interp, filmcraft_project::Interpolation::Linear | filmcraft_project::Interpolation::Hold | filmcraft_project::Interpolation::EaseIn);
-        let eases_in =
-            !matches!(k.interp, filmcraft_project::Interpolation::Linear | filmcraft_project::Interpolation::Hold | filmcraft_project::Interpolation::EaseOut);
+        // FilmCraft Pro: as in Premiere every keyframe puts out its legs, Linear ones too; a
+        // Hold keyframe has no ramp to shape, nor has the one after it.
+        let eases_out = k.interp != filmcraft_project::Interpolation::Hold;
+        let eases_in = i > 0 && ks[i - 1].interp != filmcraft_project::Interpolation::Hold;
         let comps = graph_components(&k.value);
         for (ci, &v) in comps.iter().enumerate() {
             if !v.is_finite() {
@@ -1843,6 +1901,18 @@ fn draw_graph_keyframes(
                         "effects.setKeyframe".into(),
                         with_mask(json!({"clip": clip.0, "effect": idx, "param": pd.id, "mediaTime": k.time.0, key: ni})),
                     ));
+                    let now = leg_interp(k.interp, side > 0.0);
+                    if now != k.interp {
+                        let name = match now {
+                            filmcraft_project::Interpolation::EaseOut => "easeOut",
+                            filmcraft_project::Interpolation::EaseIn => "easeIn",
+                            _ => "bezier",
+                        };
+                        actions.push((
+                            "effects.setInterpolation".into(),
+                            with_mask(json!({"clip": clip.0, "effect": idx, "param": pd.id, "mediaTime": k.time.0, "interpolation": name})),
+                        ));
+                    }
                 }
             }
             let marker = Rect::from_center_size(c, vec2(7.0, 7.0));
@@ -2325,6 +2395,28 @@ mod graph_drag_tests {
         d.frame(vec![]);
         assert!(d.param().keyframes[0].out_influence > before.keyframes[0].out_influence, "the handle still eases");
         assert_eq!(d.param().keyframes[0].value, before.keyframes[0].value);
+    }
+
+    /// FilmCraft Pro: a Linear keyframe has legs too, and dragging one makes it that ease.
+    #[test]
+    fn linear_keyframes_have_legs_and_dragging_one_makes_a_custom_ease() {
+        let mut d = Driver::new();
+        let seq = d.app.session.state.active_sequence.unwrap();
+        let clip = d.clip;
+        let it = std::sync::Arc::make_mut(&mut d.app.session.project).sequence_mut(seq).unwrap().find_item_mut(clip).unwrap().1;
+        for k in &mut it.effects.iter_mut().find(|e| e.effect == "motion").unwrap().params.get_mut("scale").unwrap().keyframes {
+            k.interp = Interpolation::Linear;
+        }
+        let before = d.param();
+        let [_, handle] = d.frame(vec![]);
+        d.frame(vec![egui::Event::PointerMoved(handle), button(handle, true)]);
+        d.frame(vec![egui::Event::PointerMoved(handle + vec2(20.0, 0.0))]);
+        d.frame(vec![button(handle + vec2(20.0, 0.0), false)]);
+        d.frame(vec![]);
+        let after = d.param();
+        assert_eq!(after.keyframes[0].interp, Interpolation::EaseOut, "the outgoing leg of a Linear keyframe makes it Ease Out");
+        assert!(after.keyframes[0].out_influence > before.keyframes[0].out_influence);
+        assert_eq!(after.keyframes[0].value, before.keyframes[0].value);
     }
 
     /// #239: Position (a point) has graphs too; dragging its X keyframe moves only X, in one undo step.

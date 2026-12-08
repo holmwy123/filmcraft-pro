@@ -781,6 +781,9 @@ pub trait LayoutExt {
     /// Put the Timeline panel back where the workspaces keep it (left of the audio meters) after
     /// it was closed, so opening a sequence always has somewhere to show it.
     fn restore_timeline(&mut self);
+    /// FilmCraft Pro: the Tools strip stays at its minimum width whatever a saved layout or a
+    /// drag of its divider says.
+    fn pin_tools_width(&mut self);
     /// Add a panel as a tab next to `near` (else Project, Program or the first docked panel).
     fn open_near(&mut self, panel: PanelKind, near: PanelKind);
 }
@@ -798,6 +801,22 @@ impl LayoutExt for Layout {
         // Use the dock's front-panel rule for both docked and floating groups, including rails,
         // minimized groups and accordions, while retaining its layout traversal order.
         self.panels().into_iter().copied().filter(|&panel| self.is_visible(panel)).collect()
+    }
+
+    fn pin_tools_width(&mut self) {
+        fn pin(n: &mut Node<PanelKind>) {
+            if let Node::Split { size, first, second, .. } = n {
+                if matches!(first.as_ref(), Node::Tabs { panels, .. } if panels.as_slice() == [PanelKind::Tools]) && *size != SplitSize::FixedFirst(TOOLS_WIDTH)
+                {
+                    *size = SplitSize::FixedFirst(TOOLS_WIDTH);
+                }
+                pin(first);
+                pin(second);
+            }
+        }
+        if let Some(root) = self.root.as_mut() {
+            pin(root);
+        }
     }
 
     fn restore_timeline(&mut self) {

@@ -302,6 +302,7 @@ impl FilmcraftApp {
 
     /// Apply engine events that change the active sequence/view, IME target, toast or project.
     fn logic_session_events(&mut self) {
+        self.ui.dock.pin_tools_width();
         for ev in self.session.drain_events() {
             match ev {
                 filmcraft_engine::Event::OpenSequence(_) => {
