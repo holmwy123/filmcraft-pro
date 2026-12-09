@@ -18,7 +18,10 @@ driver! {
 impl Driver {
     fn demo() -> Self {
         let (harness, tx) = launch(demo_session(), builder());
-        start(Driver { harness, tx, pointer: egui::Pos2::ZERO })
+        let mut d = start(Driver { harness, tx, pointer: egui::Pos2::ZERO });
+        // these tests describe the vertical mapping; the platform default is checked on its own
+        d.app().session.prefs.timeline.mouse_scrolling = "vertical".into();
+        d
     }
 }
 
@@ -161,7 +164,6 @@ fn cmd_wheel_moves_the_timeline_sideways_and_option_wheel_zooms() {
 #[test]
 fn the_mouse_scrolling_setting_swaps_wheel_and_cmd_wheel() {
     let mut d = Driver::tall();
-    assert_eq!(d.app().session.prefs.timeline.mouse_scrolling, "vertical", "Premiere's default on macOS");
     d.app().session.prefs.timeline.mouse_scrolling = "horizontal".into();
     d.wheel(0.2, 0.0, -100.0, none());
     assert_eq!(d.view(), (6.0, 50.0, 0.0, 0.0));
@@ -477,4 +479,11 @@ fn turning_animations_off_zooms_and_scrolls_in_one_step() {
     d.exec("prefs.set", json!({"key": "appearance.animations", "value": true}));
     d.frames(2);
     assert!(animation_time(&mut d) > 0.0);
+}
+
+/// The platform default: sideways on Windows and Linux, tracks up and down on macOS.
+#[test]
+fn the_wheel_default_follows_the_platform() {
+    let want = if cfg!(target_os = "macos") { "vertical" } else { "horizontal" };
+    assert_eq!(filmcraft_engine::settings::TimelinePrefs::default().mouse_scrolling, want);
 }

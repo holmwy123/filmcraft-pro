@@ -427,6 +427,14 @@ fn press_action(app: &mut FilmcraftApp, ctx: &egui::Context, resp: &egui::Respon
     false
 }
 
+/// A press on the ruler: a marker's flag drags the marker, anything else scrubs the playhead.
+fn ruler_drag(seq: &Sequence, layout: &Layout, p: Pos2, t: Tick, playhead: Tick) -> Drag {
+    match marker_under_pointer(seq, layout, p) {
+        Some(m) => Drag::Marker { id: m.id, press: t, from: m.start, to: m.start },
+        None => Drag::Scrub { initial: playhead },
+    }
+}
+
 /// What a press does: the drag it starts (or the tool's click action), the playhead jump a
 /// ruler press makes, and the selection a tool change makes first.
 #[allow(clippy::too_many_arguments)]
@@ -454,7 +462,8 @@ fn start_drag(
             let tv = &app.ui.timeline;
             Some(Drag::Pan { last, start_scroll: tv.target_scroll, start_v: tv.v_scroll, audio: last.y >= layout.split_y, start_a: tv.a_scroll })
         }
-        (_, Grab::Other(Hit::Ruler)) => Some(Drag::Scrub { initial: app.session.playhead() }),
+        // a marker's flag is its own drag target, ahead of the playhead scrub on the ruler
+        (_, Grab::Other(Hit::Ruler)) => Some(ruler_drag(seq, layout, p, t, app.session.playhead())),
         (_, Grab::Other(Hit::WorkArea { edge })) => {
             seq.work_area.filter(|_| resp.drag_started()).map(|w| Drag::WorkArea { edge, from: t, start: w.start, end: w.end() })
         }
@@ -800,6 +809,15 @@ fn drag_update(app: &mut FilmcraftApp, ui: &mut egui::Ui, resp: &egui::Response,
                 let (start, duration) = span.unwrap_or((start, duration));
                 Some(Drag::Transition { id, edge, from, start, duration })
             }
+            Drag::Marker { id, press, from, .. } => {
+                let to = snap(app, seq, layout, rate.snap_nearest((from + (t_here - press)).max(Tick::ZERO)), &[]).max(Tick::ZERO);
+                // the flag follows the pointer; the marker itself moves on release
+                let x = layout.x_of(to);
+                let flag = Rect::from_center_size(pos2(x, layout.ruler.min.y + 8.0), vec2(10.0, 13.0));
+                ui.painter().rect_filled(flag, 2.0, Color32::from_rgb(0x4c, 0xc2, 0x6a));
+                ui.painter().line_segment([pos2(x, layout.ruler.min.y + 14.0), pos2(x, layout.content.max.y)], Stroke::new(1.0, Color32::from_white_alpha(90)));
+                Some(Drag::Marker { id, press, from, to })
+            }
             Drag::WorkArea { edge, from, start, end } => {
                 // the bar as it was at the press: the sequence keeps it until the release
                 let (s0, e0) = seq.work_area.map(|w| (w.start, w.end())).unwrap_or((start, end));
@@ -818,8 +836,10 @@ fn drag_update(app: &mut FilmcraftApp, ui: &mut egui::Ui, resp: &egui::Response,
             Drag::Volume(v) => Some(Drag::Volume(crate::panels::timeline_volume::drag(app, ui, seq, layout, v, p.y))),
             Drag::Marquee { start, before, before_captions, add, individual } => {
                 let r = start.rect_to(layout, p);
-                ui.painter().rect_filled(r, 0.0, Color32::from_white_alpha(18));
-                ui.painter().rect_stroke(r, 0.0, Stroke::new(1.0, Color32::from_white_alpha(140)), StrokeKind::Inside);
+                // a blue-tinted box, as in the reference
+                let acc = app.tokens.accent;
+                ui.painter().rect_filled(r, 0.0, Color32::from_rgba_unmultiplied(acc.r(), acc.g(), acc.b(), 46));
+                ui.painter().rect_stroke(r, 0.0, Stroke::new(1.0, Color32::from_rgba_unmultiplied(acc.r(), acc.g(), acc.b(), 200)), StrokeKind::Inside);
                 // the clips in the box are selected as it grows and shrinks; only the release runs
                 // the command, so the drag is one selection change
                 let mut sel = if add { before.clone() } else { Vec::new() };
@@ -915,6 +935,7 @@ fn commit_drag(app: &mut FilmcraftApp, ctx: &egui::Context, resp: &egui::Respons
                     let moved = seq.all_tracks().find_map(|tr| tr.transitions.iter().find(|x| x.id == id)).is_some_and(|x| (x.start, x.duration) != (start, duration));
                     moved.then(|| app.session.execute("sequence.setTransition", json!({"transition": id.0, "start": start.0, "duration": duration.0})))
                 }
+                Drag::Marker { id, from, to, .. } if to != from => Some(app.session.execute("markers.edit", json!({"marker": id.0, "time": to.0}))),
                 Drag::WorkArea { start, end, .. } => {
                     let moved = seq.work_area.is_some_and(|w| (w.start, w.end()) != (start, end));
                     moved.then(|| app.session.execute("sequence.setWorkArea", json!({"start": start.0, "end": end.0})))

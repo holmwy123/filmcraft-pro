@@ -240,6 +240,14 @@ pub enum Drag {
         start: Tick,
         duration: Tick,
     },
+    /// A ruler marker dragged sideways: `from` is where it started, `to` where it is shown now;
+    /// the release commits one `markers.edit`.
+    Marker {
+        id: MarkerId,
+        press: Tick,
+        from: Tick,
+        to: Tick,
+    },
     /// The work area bar dragged by an end (`edge`: that end moves) or its middle (the bar moves);
     /// `start` / `end` are where it is shown now, committed on release.
     WorkArea {

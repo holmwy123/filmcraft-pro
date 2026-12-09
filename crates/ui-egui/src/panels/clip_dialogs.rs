@@ -391,6 +391,7 @@ pub fn show(app: &mut FilmcraftApp, ctx: &egui::Context) {
     let can_save = app.session.path.is_some() || crate::native_dialogs::FileDialog::SaveProject { name: String::new() }.available(&app.hooks);
     // the title is translated; the window keeps one id whatever the interface language
     let id = egui::Id::unique(("clip-dialog", pre));
+    let accent = app.tokens.accent;
     egui::Window::new(title).id(id).collapsible(false).resizable(false).default_width(360.0).centered(ctx).show(ctx, |ui| {
         let p = &mut d.params;
         let mut valid = true;
@@ -690,13 +691,14 @@ pub fn show(app: &mut FilmcraftApp, ctx: &egui::Context) {
             ui.colored_label(egui::Color32::from_rgb(0xe0, 0x60, 0x60), &d.error);
         }
         ui.add_space(6.0);
-        ui.horizontal(|ui| {
+        // OK (blue), then Cancel, at the bottom right
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let r = ui.button(tl!("Cancel"));
             push(&mut elems, format!("{pre}.cancel"), &r, "Cancel");
             if r.clicked() {
                 action = Some("cancel");
             }
-            let r = ui.add_enabled(valid, egui::Button::new(tl!("OK")));
+            let r = ui.add_enabled(valid, egui::Button::new(egui::RichText::new(tl!("OK")).color(egui::Color32::WHITE)).fill(accent));
             push(&mut elems, format!("{pre}.ok"), &r, "OK");
             if r.clicked() {
                 action = Some("ok");

@@ -94,7 +94,14 @@ impl FilmcraftApp {
                     .into_iter()
                     .find(|k| self.ui.dock.contains(k))
                     .unwrap_or(PanelKind::Program),
-                PanelKind::LumetriColor | PanelKind::EssentialGraphics | PanelKind::EssentialSound | PanelKind::Properties => PanelKind::Program,
+                // the right-hand group (where the settings panels live), and only the Program monitor
+                // group when none is docked: grading or editing text must not hide the picture
+                PanelKind::LumetriColor | PanelKind::EssentialGraphics | PanelKind::EssentialSound | PanelKind::Properties => {
+                    [PanelKind::Properties, PanelKind::EssentialSound, PanelKind::EssentialGraphics, PanelKind::LumetriColor]
+                        .into_iter()
+                        .find(|k| *k != p && self.ui.dock.contains(k))
+                        .unwrap_or(PanelKind::Program)
+                }
                 PanelKind::Source
                 | PanelKind::EffectControls
                 | PanelKind::AudioClipMixer

@@ -936,7 +936,8 @@ fn param_value_widget(
     let mut set: Option<Value> = None;
     match (&pd.kind, value) {
         (ParamKind::Float { min, max, soft_min, soft_max, unit, decimals }, ParamValue::Float(v)) => {
-            let speed = ((soft_max - soft_min) / 400.0).max(0.01);
+            // about one unit per pixel dragged on a 0..100 range, like the reference (four times the old rate)
+            let speed = ((soft_max - soft_min) / 100.0).max(0.04);
             let (_, nv) =
                 crate::widgets::hot_number(vui, crate::i18n::t(pd.label), id, *v, HotNumberOptions::new(speed, (*min, *max), *decimals as usize, unit, &t));
             if let Some(nv) = nv {

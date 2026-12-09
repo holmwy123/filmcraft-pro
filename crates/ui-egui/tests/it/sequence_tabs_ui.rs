@@ -36,23 +36,23 @@ fn nest_asks_for_a_name_and_numbers_the_default() {
     let a = d.v1(0);
     d.exec("timeline.select", json!({"clips": [a.id.0]}));
     assert_eq!(d.menu("clip.nest")["dialog"], "nest");
-    assert_eq!(d.app().ui.clip_dialog.as_ref().unwrap().params["name"], "Nested Sequence 01");
+    assert_eq!(d.app().ui.clip_dialog.as_ref().unwrap().params["name"], "Nested Sequence 1");
     assert!(d.has("nest.name") && d.has("nest.cancel"));
     d.click("nest.ok");
     assert!(d.app().ui.clip_dialog.is_none(), "closed on OK");
-    assert!(d.sequences().iter().any(|s| s.1 == "Nested Sequence 01"));
+    assert!(d.sequences().iter().any(|s| s.1 == "Nested Sequence 1"));
     // like Premiere, nesting stays in the sequence being edited
     assert_eq!(d.app().session.state.active_sequence, Some(main));
     // the next one is numbered on; Cancel nests nothing
     let b = d.v1(1);
     d.exec("timeline.select", json!({"clips": [b.id.0]}));
     d.menu("clip.nest");
-    assert_eq!(d.app().ui.clip_dialog.as_ref().unwrap().params["name"], "Nested Sequence 02");
+    assert_eq!(d.app().ui.clip_dialog.as_ref().unwrap().params["name"], "Nested Sequence 2");
     d.click("nest.cancel");
-    assert!(!d.sequences().iter().any(|s| s.1 == "Nested Sequence 02"));
+    assert!(!d.sequences().iter().any(|s| s.1 == "Nested Sequence 2"));
     // without a name the command still picks an unused one
     d.exec("clip.nest", json!({"name": ""}));
-    assert!(d.sequences().iter().any(|s| s.1 == "Nested Sequence 02"));
+    assert!(d.sequences().iter().any(|s| s.1 == "Nested Sequence 2"));
 }
 
 #[test]

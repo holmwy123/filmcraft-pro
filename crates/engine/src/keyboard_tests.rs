@@ -161,6 +161,20 @@ fn extend_previous_and_next_edit_roll_cuts_to_the_playhead() {
     assert_eq!(clip(&s, v1[2].0).start, ph);
 }
 
+/// Alt+Left / Alt+Right move the selected clips a frame when there are no edit points to trim.
+#[test]
+fn alt_arrows_nudge_selected_clips_when_no_edit_point_is_selected() {
+    let mut s = demo();
+    let rate = s.sequence_rate();
+    let last = *items(&s, TrackKind::Video, 0).last().unwrap();
+    s.execute("timeline.select", json!({"clips": [last.0]})).unwrap();
+    assert!(s.state.edit_points.is_empty());
+    s.execute("trim.forward", json!({})).unwrap();
+    assert_eq!(clip(&s, last.0).start, last.1 + rate.tick_of(1));
+    s.execute("trim.backward", json!({})).unwrap();
+    assert_eq!(clip(&s, last.0).start, last.1);
+}
+
 #[test]
 fn nudge_slip_and_slide_the_selection_with_undo() {
     let mut s = demo();

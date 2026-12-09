@@ -143,4 +143,7 @@ pub fn zoom_about(v: &mut TimelineView, factor: f64, anchor_secs: f64, width: f3
     let x = if (0.0..=width).contains(&x) { x } else { width / 2.0 };
     v.target_pps = new;
     v.target_scroll = (anchor_secs - x as f64 / new).max(0.0);
+    // the zoom keys land at once, like the wheel does (the playhead stays where it was on screen)
+    v.pps = new;
+    v.scroll = v.target_scroll;
 }

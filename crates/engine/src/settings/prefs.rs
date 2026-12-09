@@ -381,7 +381,8 @@ impl Default for TimelinePrefs {
             still_image_duration: 5.0,
             still_image_unit: "seconds".into(),
             auto_scroll: "pageScroll".into(),
-            mouse_scrolling: "vertical".into(),
+            // the wheel scrolls the Timeline sideways, except on macOS where it moves the tracks
+            mouse_scrolling: if cfg!(target_os = "macos") { "vertical" } else { "horizontal" }.into(),
             mono_media_tracks: "useFile".into(),
             stereo_media_tracks: "useFile".into(),
             surround_media_tracks: "useFile".into(),

@@ -122,7 +122,8 @@ fn assert_counters_show(d: &mut Driver, p: &Value) {
     let label = |id: &str| els.iter().find(|(i, _)| i == id).map(|(_, l)| l.clone()).unwrap_or_default();
     assert_eq!(label("slipMonitor.inTimecode"), p["in"]["sourceTimecode"].as_str().unwrap());
     assert_eq!(label("slipMonitor.outTimecode"), p["out"]["sourceTimecode"].as_str().unwrap());
-    let n = p["offsetFrames"].as_i64().unwrap();
+    // the readout shows the drag direction (left reads negative), the opposite of the media shift
+    let n = -p["offsetFrames"].as_i64().unwrap();
     assert!(label("slipMonitor.offset").contains(&if n > 0 { format!("+{n}") } else { n.to_string() }), "{}", label("slipMonitor.offset"));
 }
 

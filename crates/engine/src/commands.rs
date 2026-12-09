@@ -113,6 +113,12 @@ fn has_edit_points(s: &Session) -> std::result::Result<(), String> {
     if s.state.edit_points.is_empty() { Err("no edit points selected".into()) } else { Ok(()) }
 }
 
+/// Edit points to trim, or else clips to nudge: Alt+Left/Right does whichever the selection allows.
+fn has_edit_points_or_selection(s: &Session) -> std::result::Result<(), String> {
+    has_seq(s)?;
+    if s.state.edit_points.is_empty() && s.state.selection.is_empty() { Err("no edit points or clips selected".into()) } else { Ok(()) }
+}
+
 fn has_saved_path(s: &Session) -> std::result::Result<(), String> {
     if s.path.is_some() { Ok(()) } else { Err("the project has not been saved yet".into()) }
 }
@@ -1778,7 +1784,13 @@ fn build() -> Vec<CommandSpec> {
                 let id = pr.add_item(
                     "Adjustment Layer",
                     Label::Lavender,
-                    ItemKind::AdjustmentLayer { width: st.width, height: st.height, rate: st.frame_rate, duration: Tick::from_seconds_f64(secs) },
+                    // a whole number of frames (5 s at 23.976 is 120 frames, not 119.88)
+                    ItemKind::AdjustmentLayer {
+                        width: st.width,
+                        height: st.height,
+                        rate: st.frame_rate,
+                        duration: st.frame_rate.snap_nearest(Tick::from_seconds_f64(secs)),
+                    },
                     bin,
                 );
                 st2.project_selection = vec![id];
@@ -3550,8 +3562,13 @@ fn build() -> Vec<CommandSpec> {
             Ok(Value::Null)
         }),
         cmd!("trim.toggleType", "Toggle Trim Type", [], Some("Ctrl+T"), "{}", has_edit_points, |s, _| crate::trim::toggle_type(s)),
-        cmd!("trim.backward", "Trim Backward", [], Some("Alt+Left"), "{}", has_edit_points, |s, _| crate::trim::nudge(s, &json!({"frames": -1}))),
-        cmd!("trim.forward", "Trim Forward", [], Some("Alt+Right"), "{}", has_edit_points, |s, _| crate::trim::nudge(s, &json!({"frames": 1}))),
+        // with no edit points selected, the keys move the selected clips a frame instead
+        cmd!("trim.backward", "Trim Backward", [], Some("Alt+Left"), "{}", has_edit_points_or_selection, |s, _| {
+            if s.state.edit_points.is_empty() { s.execute("timeline.nudgeLeft", json!({})) } else { crate::trim::nudge(s, &json!({"frames": -1})) }
+        }),
+        cmd!("trim.forward", "Trim Forward", [], Some("Alt+Right"), "{}", has_edit_points_or_selection, |s, _| {
+            if s.state.edit_points.is_empty() { s.execute("timeline.nudgeRight", json!({})) } else { crate::trim::nudge(s, &json!({"frames": 1})) }
+        }),
         cmd!("trim.backwardMany", "Trim Backward Many", [], Some("Alt+Shift+Left"), "{}", has_edit_points, |s, _| {
             let n = -(s.prefs.trim.large_trim_offset as i64);
             crate::trim::nudge(s, &json!({"frames": n}))
@@ -4784,10 +4801,10 @@ fn reveal_in_project(s: &mut Session, item: ItemId) -> Result<Value> {
     Ok(json!({"item": item.0}))
 }
 
-/// The name Nest… offers: the first unused "Nested Sequence NN".
+/// The name Nest… offers: the first unused "Nested Sequence N".
 pub fn next_nested_name(s: &Session) -> String {
     (1..=s.project.items.len().saturating_add(1))
-        .map(|k| format!("Nested Sequence {k:02}"))
+        .map(|k| format!("Nested Sequence {k}"))
         .find(|n| !s.project.items.values().any(|i| &i.name == n))
         .unwrap_or_else(|| "Nested Sequence".to_string())
 }

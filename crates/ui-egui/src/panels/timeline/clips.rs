@@ -327,35 +327,61 @@ pub(super) fn paint_hatch(p: &egui::Painter, r: Rect) {
     }
 }
 
+/// A horizontal gradient from `a` to `b` over `r`.
+fn gradient_rect(p: &egui::Painter, r: Rect, a: Color32, b: Color32) {
+    let mut mesh = egui::Mesh::default();
+    let uv = egui::epaint::WHITE_UV;
+    mesh.vertices.push(egui::epaint::Vertex { pos: r.left_top(), uv, color: a });
+    mesh.vertices.push(egui::epaint::Vertex { pos: r.right_top(), uv, color: b });
+    mesh.vertices.push(egui::epaint::Vertex { pos: r.right_bottom(), uv, color: b });
+    mesh.vertices.push(egui::epaint::Vertex { pos: r.left_bottom(), uv, color: a });
+    mesh.indices.extend([0, 1, 2, 0, 2, 3]);
+    p.add(egui::Shape::mesh(mesh));
+}
+
+/// A transition on the timeline. Video: a rounded bar with a light grey gradient and the name in
+/// dark text; selected, near white with a darker outline. Audio: a see-through dark box over the
+/// waveform with two bowed fade curves crossing in the middle and no label.
 pub(super) fn draw_transition(p: &egui::Painter, r: Rect, trn: &filmcraft_project::Transition, selected: bool, t: &Tokens) {
     let cp = p.with_clip_rect(r.intersect(p.clip_rect()));
-    cp.rect_filled(r, 0.0, Color32::from_black_alpha(90));
-    paint_hatch(p, r);
     let audio = matches!(trn.effect.def().map(|d| d.kind), Some(filmcraft_project::EffectKind::AudioTransition));
     if audio {
-        // crossing fade curves
-        let n = 16;
-        let a: Vec<Pos2> = (0..=n)
-            .map(|i| {
-                pos2(r.min.x + r.width() * i as f32 / n as f32, r.min.y + r.height() * (1.0 - ((i as f32 / n as f32) * std::f32::consts::FRAC_PI_2).sin()))
-            })
-            .collect();
-        let b: Vec<Pos2> = (0..=n)
-            .map(|i| {
-                pos2(r.min.x + r.width() * i as f32 / n as f32, r.min.y + r.height() * (1.0 - ((i as f32 / n as f32) * std::f32::consts::FRAC_PI_2).cos()))
-            })
-            .collect();
-        cp.add(egui::Shape::line(a, Stroke::new(1.0, Color32::WHITE)));
-        cp.add(egui::Shape::line(b, Stroke::new(1.0, Color32::WHITE)));
+        cp.rect_filled(r, 0.0, Color32::from_black_alpha(110));
+        let n = 24;
+        let curve = |fade_in: bool| -> Vec<Pos2> {
+            (0..=n)
+                .map(|i| {
+                    let u = i as f32 / n as f32;
+                    let g = if fade_in { (u * std::f32::consts::FRAC_PI_2).sin() } else { (u * std::f32::consts::FRAC_PI_2).cos() };
+                    pos2(r.min.x + r.width() * u, r.max.y - 2.0 - (r.height() - 4.0) * g)
+                })
+                .collect()
+        };
+        let line = Stroke::new(1.0, Color32::from_rgba_unmultiplied(0xea, 0xea, 0xea, 220));
+        cp.add(egui::Shape::line(curve(false), line));
+        cp.add(egui::Shape::line(curve(true), line));
+        cp.rect_stroke(r, 0.0, Stroke::new(1.0, Color32::from_rgba_unmultiplied(0xea, 0xea, 0xea, 170)), StrokeKind::Inside);
+        if selected {
+            cp.rect_stroke(r, 0.0, Stroke::new(2.0, t.accent), StrokeKind::Inside);
+        }
+        return;
     }
-    cp.rect_stroke(r, 0.0, Stroke::new(1.0, Color32::from_rgb(0xeb, 0xeb, 0xeb)), StrokeKind::Inside);
+    let round = 3.0;
     if selected {
-        cp.rect_stroke(r, 0.0, Stroke::new(2.0, t.accent), StrokeKind::Inside);
+        cp.rect_filled(r, round, Color32::from_rgb(0xf2, 0xf2, 0xf2));
+        cp.rect_stroke(r, round, Stroke::new(1.0, Color32::from_rgb(0x8a, 0x8a, 0x8a)), StrokeKind::Inside);
+    } else {
+        // the gradient fills the bar's body; the rounded outline softens the corners
+        let body = r.shrink2(vec2(round * 0.5, 0.0));
+        gradient_rect(&cp, body, Color32::from_rgb(0xd6, 0xd6, 0xd6), Color32::from_rgb(0xa4, 0xa4, 0xa4));
+        cp.rect_stroke(r, round, Stroke::new(1.0, Color32::from_rgb(0x7c, 0x7c, 0x7c)), StrokeKind::Inside);
     }
-    if r.width() > 34.0 && !audio {
+    if r.width() > 22.0 {
         let name = trn.effect.def().map(|d| d.name).unwrap_or(&trn.effect.effect);
-        let tr = Rect::from_min_size(r.min + vec2(2.0, 2.0), vec2((r.width() - 4.0).min(80.0), 13.0));
-        cp.rect_filled(tr, 0.0, Color32::from_black_alpha(170));
-        cp.text(pos2(tr.min.x + 3.0, tr.center().y), Align2::LEFT_CENTER, name, Tokens::ui(10.5), Color32::from_rgb(0xd9, 0xd9, 0xd9));
+        let fits = r.height() >= 13.0;
+        if fits {
+            let text_clip = cp.with_clip_rect(r.shrink2(vec2(2.0, 0.0)).intersect(p.clip_rect()));
+            text_clip.text(pos2(r.min.x + 5.0, r.center().y), Align2::LEFT_CENTER, name, Tokens::ui(10.5), Color32::from_rgb(0x1e, 0x1e, 0x1e));
+        }
     }
 }

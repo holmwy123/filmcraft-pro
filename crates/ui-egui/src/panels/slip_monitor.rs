@@ -61,7 +61,9 @@ pub fn active(app: &FilmcraftApp) -> bool {
 
 /// The slip offset as a signed sequence timecode (`+00:00:05:20`).
 pub fn offset_timecode(app: &FilmcraftApp, info: &Value) -> String {
-    let n = info["offsetFrames"].as_i64().unwrap_or(0);
+    // dragging left reads negative, as in the reference: the shown offset is the drag direction, the
+    // opposite of the shift of the media under the clip
+    let n = -info["offsetFrames"].as_i64().unwrap_or(0);
     let (rate, df) = app.session.active_sequence().map(|q| (q.settings.frame_rate, q.settings.drop_frame)).unwrap_or_default();
     let tc = format_time(rate.tick_of(n.saturating_abs()), rate, df, TimeDisplay::Timecode, 48000);
     format!("{}{tc}", if n < 0 { "-" } else { "+" })
@@ -69,7 +71,7 @@ pub fn offset_timecode(app: &FilmcraftApp, info: &Value) -> String {
 
 /// The slip offset in frames, and whether the media's end holds it back ("Slip: +25 frames").
 fn offset_text(info: &Value) -> (String, bool) {
-    let n = info["offsetFrames"].as_i64().unwrap_or(0);
+    let n = -info["offsetFrames"].as_i64().unwrap_or(0);
     let offset = shift_text(n);
     let text = if n.abs() == 1 { tlf!("Slip: {offset} frame", offset) } else { tlf!("Slip: {offset} frames", offset) };
     let at_limit = info["atLimit"].as_bool().unwrap_or(false);
