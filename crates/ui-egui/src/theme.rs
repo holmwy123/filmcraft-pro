@@ -455,7 +455,9 @@ pub fn craft_theme(t: &Tokens) -> Option<Arc<craft_theme::ThemeDef>> {
 fn pinned_colors(t: &Tokens) -> PinnedColors {
     use craft_theme::ColorToken;
     [
-        (ColorToken::SurfaceBackground, t.app_bg),
+        // The dock draws its tab strips on this surface: the panels' grey, so the strip reads as part of
+        // the panel and the `LineBorder` divider marks its edge, not a black band.
+        (ColorToken::SurfaceBackground, t.panel_bg),
         (ColorToken::SurfaceCanvas, t.plot_bg),
         // The tab strip and the panels' headers sit on the window chrome.
         (ColorToken::SurfaceChrome, t.tab_bg),
