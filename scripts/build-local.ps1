@@ -27,9 +27,13 @@ if (-not (Test-Path 'Cargo.toml')) {
   Set-Location $dir
 }
 git pull --ff-only
-$mode = if ($Release) { @('--release') } else { @() }
-$feat = if ($Features) { @('--features', $Features) } else { @() }
-cargo build -p $Pkg @mode @feat
+if ($LASTEXITCODE -ne 0) { Write-Warning 'Could not update from GitHub (offline?). Building the code you already have.' }
+# One explicit argument list: a one-item list assigned from an if/else collapses to a string in
+# Windows PowerShell, and splatting a string passes it one character at a time.
+$cargoArgs = @('build', '-p', $Pkg)
+if ($Release) { $cargoArgs += '--release' }
+if ($Features) { $cargoArgs += @('--features', $Features) }
+cargo @cargoArgs
 if ($LASTEXITCODE -ne 0) { throw 'The build failed. Copy the last lines above and send them to Claude.' }
 $exe = Join-Path (Get-Location) ("target\" + $(if ($Release) { 'release' } else { 'debug' }) + "\$App.exe")
 Write-Host "Built: $exe"
