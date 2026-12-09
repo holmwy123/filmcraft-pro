@@ -195,7 +195,7 @@ fn close_gap_can_be_found_assigned_and_run_from_the_shortcut_editor() {
 /// A small gap must not be mistaken for the outer trim handle of an adjacent clip.
 #[test]
 fn right_clicking_a_narrow_gap_opens_its_menu_and_closes_it() {
-    let (mut d, a, b) = Driver::two_clips_at(50);
+    let (mut d, a, b) = Driver::two_clips_at(49);
     let before = d.harness.state().session.project.clone();
     let ra = d.rect(&format!("timeline.clip.{}", a.0)).unwrap();
     let rb = d.rect(&format!("timeline.clip.{}", b.0)).unwrap();
@@ -219,7 +219,7 @@ fn right_clicking_a_narrow_gap_opens_its_menu_and_closes_it() {
 
 #[test]
 fn empty_space_past_the_last_clip_does_not_keep_an_edit_point_menu() {
-    let (mut d, _, b) = Driver::two_clips_at(50);
+    let (mut d, _, b) = Driver::two_clips_at(49);
     d.ok("ui.click", json!({"id": format!("timeline.clip.{}", b.0), "fx": 0.0, "button": "right"}));
     d.frames(3);
     assert!(d.rect("timeline.editPointMenu.rippleIn").is_some());
@@ -234,7 +234,7 @@ fn empty_space_past_the_last_clip_does_not_keep_an_edit_point_menu() {
 
 #[test]
 fn a_narrow_gap_menu_keeps_sync_lock_protection() {
-    let (mut d, a, b) = Driver::two_clips_at(50);
+    let (mut d, a, b) = Driver::two_clips_at(49);
     let item = d.harness.state().session.project.items.values().find(|i| i.has_video() && !i.has_audio() && i.as_media().is_some()).unwrap().id;
     d.ok("engine.execute", json!({"command": "sequence.addTracks", "params": {"video": 1, "audio": 0}}));
     let duration = d.frame(96);

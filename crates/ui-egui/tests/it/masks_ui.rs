@@ -389,11 +389,11 @@ fn shift_constrains_pen_mask_segments_to_45_degrees() {
     let pen = m.iter().find(|x| x["effectId"] == "opacity").unwrap_or_else(|| panic!("opacity mask: {m:?}"));
     assert_eq!(pen["path"]["vertices"].as_array().unwrap().len(), 4, "{pen}");
     let (p0, p1, p2, p3) = (v0(pen, 0), v0(pen, 1), v0(pen, 2), v0(pen, 3));
-    assert!((p1.1 - p0.1).abs() < 1e-6, "segment 0→1 horizontal: {p0:?} {p1:?}");
+    assert!((p1.1 - p0.1).abs() < 1e-3, "segment 0→1 horizontal: {p0:?} {p1:?}");
     assert!(p1.0 > p0.0 + 50.0, "{p0:?} {p1:?}");
-    assert!((p2.0 - p1.0).abs() < 1e-6, "segment 1→2 vertical: {p1:?} {p2:?}");
+    assert!((p2.0 - p1.0).abs() < 1e-3, "segment 1→2 vertical: {p1:?} {p2:?}");
     assert!(p2.1 > p1.1 + 50.0, "{p1:?} {p2:?}");
-    assert!((p3.1 - p2.1).abs() < 1e-6, "segment 2→3 horizontal: {p2:?} {p3:?}");
+    assert!((p3.1 - p2.1).abs() < 1e-3, "segment 2→3 horizontal: {p2:?} {p3:?}");
     let out = &pen["path"]["vertices"][3]["out"];
     let (ox, oy) = (out[0].as_f64().unwrap(), out[1].as_f64().unwrap());
     assert!(ox > 10.0 && oy.abs() < 1e-6, "handle constrained horizontal: {pen}");

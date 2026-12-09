@@ -11,11 +11,18 @@ use crate::state::Tool;
 const SIZE: f32 = 32.0;
 const GAP: f32 = 4.0;
 
+/// A button's side: full size, but shrunk to fit across a strip narrower than a button, as the
+/// reference's 46 px Tools column is once its frame takes its share.
+fn button_size(rect: Rect) -> f32 {
+    let across = rect.width().min(rect.height());
+    if across.is_finite() { (across - 2.0).clamp(22.0, SIZE) } else { SIZE }
+}
+
 /// Where the `i`th of `n` buttons goes: in a line along the longer side of `rect`, wrapping onto
 /// further lines as the panel's length needs, the lines centred across it. `None` when the panel
 /// has no room for it.
 fn button_pos(rect: Rect, i: usize, n: usize) -> Option<egui::Pos2> {
-    let step = SIZE + GAP;
+    let step = button_size(rect) + GAP;
     let horizontal = rect.width() > rect.height();
     let (along, across) = if horizontal { (rect.width(), rect.height()) } else { (rect.height(), rect.width()) };
     let per_line = (along / step).floor() as usize;
@@ -65,7 +72,8 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
     for (i, group) in groups.into_iter().enumerate() {
         let Some(at) = button_pos(rect, i, count) else { break };
         let current = if group.contains(&app.ui.tool) { app.ui.tool } else { group[0] };
-        let r = Rect::from_min_size(at, vec2(SIZE, SIZE));
+        let size = button_size(rect);
+        let r = Rect::from_min_size(at, vec2(size, size));
         let tip = tooltip(app, current);
         let resp = ui.interact(r, egui::Id::unique(("tool", format!("{:?}", group[0]))), Sense::click_and_drag()).on_hover_text(tip);
         resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, resp.enabled(), app.ui.tool == current, current.label()));
@@ -79,7 +87,7 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
         }
         let active = group.contains(&app.ui.tool);
         if active {
-            ui.painter().rect_filled(Rect::from_center_size(r.center(), vec2(26.0, 26.0)), 4.0, t.accent);
+            ui.painter().rect_filled(Rect::from_center_size(r.center(), vec2(size - 6.0, size - 6.0)), 4.0, t.accent);
         } else if resp.hovered() {
             ui.painter().rect_filled(r, 4.0, t.hover);
         }

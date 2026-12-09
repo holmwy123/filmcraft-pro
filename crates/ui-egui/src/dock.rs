@@ -663,9 +663,9 @@ mod legacy {
 }
 
 /// The width of the Tools panel in the built-in workspaces, in points.
-const TOOLS_WIDTH: f32 = 52.0;
+const TOOLS_WIDTH: f32 = 46.0;
 /// The width of the Audio Meters in the built-in workspaces, in points.
-const METERS_WIDTH: f32 = 116.0;
+const METERS_WIDTH: f32 = 67.0;
 
 /// The default layout of a named workspace.
 pub fn workspace(name: &str) -> Layout {
@@ -764,16 +764,18 @@ fn workspace_root(name: &str) -> Node<PanelKind> {
             ),
             hsplit(Ratio(0.26), tabs(&[Project, MediaBrowser, Libraries, Info, Effects, Markers, History], 0), bottom_editing()),
         ),
-        // Editing (default), Learning, Review — Premiere 26 factory layout:
-        // top: Source group | Program | Properties; bottom: Project group | Tools | Timeline | Meters.
+        // Editing (default), Learning, Review: the reference grid. Top row 65% of the height:
+        // effect settings | source | text (31% of the width), the Program monitor (47%) and
+        // properties | sound | effects | colour (22%). Bottom row: media browser and project
+        // (16.4%), Tools, Timeline, Meters. The panels this leaves out open from the Window menu.
         _ => vsplit(
-            Ratio(0.57),
+            Ratio(0.65),
             hsplit(
-                Ratio(0.72),
-                hsplit(Ratio(0.5), tabs(&[Source, EffectControls, AudioClipMixer, Metadata], 0), tabs(&[Program], 0)),
-                tabs(&[Properties, EssentialGraphics, Text], 0),
+                Ratio(0.78),
+                hsplit(Ratio(0.40), tabs(&[EffectControls, Source, Text, AudioClipMixer, Metadata], 0), tabs(&[Program], 0)),
+                tabs(&[Properties, EssentialSound, Effects, LumetriColor], 0),
             ),
-            hsplit(Ratio(0.29), tabs(&[Project, MediaBrowser, Libraries, Info, Effects, Markers, History], 0), bottom_editing()),
+            hsplit(Ratio(0.164), tabs(&[MediaBrowser, Project], 1), bottom_editing()),
         ),
     }
 }

@@ -98,7 +98,9 @@ impl Driver {
 #[test]
 fn a_narrow_meter_panel_drops_the_readout_and_then_the_scale() {
     let mut d = Driver::demo();
-    assert!(d.element("audioMeters.loudness").is_some(), "the readout at the default width");
+    // the default column is 67 px, like the reference's: the readout and the scale need more
+    d.meters_width(116.0);
+    assert!(d.element("audioMeters.loudness").is_some(), "the readout at a wide panel");
     assert_eq!(d.label("audioMeters.scale").split(' ').count(), 20, "0 to -57 every 3 dB");
     d.meters_width(60.0);
     assert!(d.element("audioMeters.loudness").is_none(), "no room for the readout");

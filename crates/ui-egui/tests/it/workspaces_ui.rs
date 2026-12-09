@@ -243,7 +243,8 @@ fn save_switch_reset_rename_delete_and_restart() {
     assert!(d.shows(PanelKind::LumetriColor));
     d.ok("ui.set", json!({"workspace": "cutting"}));
     assert_eq!(d.workspace(), "Cutting");
-    assert!(!d.shows(PanelKind::Metadata) && !d.shows(PanelKind::LumetriColor));
+    // (the default layout now carries the colour panel itself, so Color's scopes stand for it)
+    assert!(!d.shows(PanelKind::Metadata) && !d.shows(PanelKind::LumetriScopes));
 
     // Reset to Saved Layout undoes changes made since the save
     d.ok("ui.panel.close", json!({"panel": "Project"}));
@@ -367,13 +368,13 @@ fn a_saved_layout_wins_over_an_older_remembered_one() {
     // save a different layout, then end without remembering (a crash): the saved layout comes back
     let mut d = Driver::launch(&data);
     assert!(!d.shows(PanelKind::Metadata));
-    d.ok("ui.panel.close", json!({"panel": "Info"}));
+    d.ok("ui.panel.close", json!({"panel": "Text"}));
     d.ok("ui.panel.show", json!({"panel": "Metadata"}));
     d.menu("window.workspace.saveChanges", json!({}));
     assert!(saved_file(&data)["last"].is_null(), "Save Changes drops the remembered layout");
     drop(d);
     let mut d = Driver::launch(&data);
-    assert!(d.shows(PanelKind::Metadata) && !d.shows(PanelKind::Info), "the saved layout, not the remembered one");
+    assert!(d.shows(PanelKind::Metadata) && !d.shows(PanelKind::Text), "the saved layout, not the remembered one");
 
     // Reset to Saved Layout drops it too
     d.ok("ui.panel.close", json!({"panel": "Metadata"}));

@@ -399,7 +399,9 @@ fn tick_step(frames: &[f64]) -> i64 {
 /// the ruler maps clicks and the playhead to the part it shows, and each monitor keeps its own.
 #[test]
 fn time_zoom_bar_zooms_and_scrolls_the_monitor_ruler() {
-    let mut d = Driver::demo();
+    // the tick statistics below depend on how wide the ruler is, so this keeps the 1600 px window
+    let (harness, tx) = launch(demo_session(), with_shots(builder().with_size(egui::vec2(1600.0, 980.0))));
+    let mut d = start(Driver { harness, tx, pointer: egui::Pos2::ZERO });
     let seq = d.exec("sequence.inspect", json!({}));
     let duration = num(&seq["duration"]);
     let rate = &seq["settings"]["frame_rate"];

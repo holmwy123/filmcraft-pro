@@ -7,8 +7,8 @@ use egui_kittest::Harness;
 use filmcraft_ui_egui::FilmcraftApp;
 use filmcraft_ui_egui::state::UiState;
 
-const W: f32 = 1600.0;
-const H: f32 = 980.0;
+const W: f32 = 2560.0;
+const H: f32 = 1440.0;
 
 fn harness(show_header: bool, show_status_bar: bool) -> Harness<'static, FilmcraftApp> {
     let s = demo_session();

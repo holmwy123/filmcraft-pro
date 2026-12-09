@@ -1478,7 +1478,7 @@ fn new_empty_sequence_fits_its_first_clip() {
     let clip = d.exec("timeline.place", json!({"item": item, "track": "V1", "seconds": 0}))["clips"][0].as_u64().expect("clip");
     d.frames(60);
     let (x_in, x_out) = clip_span(&mut d, clip);
-    assert!(x_out < 1600.0 && x_out - x_in > 500.0, "clip spans x {x_in}..{x_out}: not fitted to the 1600 px window");
+    assert!(x_out < 2560.0 && x_out - x_in > 500.0, "clip spans x {x_in}..{x_out}: not fitted to the 2560 px window");
 
     // a zoom chosen while the sequence is still empty is kept
     d.exec("file.newSequence", json!({"name": "Zoomed"}));

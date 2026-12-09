@@ -754,7 +754,7 @@ fn window_layer(h: &Harness<'_, FilmcraftApp>, panel: PanelKind) -> egui::LayerI
 fn demo_harness() -> Harness<'static, FilmcraftApp> {
     let session = demo_session();
     let app = new_app(session);
-    let mut h = harness(vec2(1400.0, 900.0), app);
+    let mut h = harness(vec2(2560.0, 1440.0), app);
     for _ in 0..4 {
         step(&mut h);
     }
@@ -933,7 +933,12 @@ fn click_at(h: &mut Harness<'_, FilmcraftApp>, pos: egui::Pos2, button: PointerB
 fn menu_item(h: &Harness<'_, FilmcraftApp>, item: &str) -> egui::Pos2 {
     h.query_all_by_label(item)
         .find(|node| node.accesskit_node().role() == egui::accesskit::Role::MenuItem)
-        .unwrap_or_else(|| panic!("no menu item {item:?}"))
+        .unwrap_or_else(|| {
+            panic!(
+                "no menu item {item:?}; items: {:?}",
+                h.query_all_by_role(egui::accesskit::Role::MenuItem).map(|n| n.accesskit_node().label().unwrap_or_default().to_string()).collect::<Vec<_>>()
+            )
+        })
         .rect()
         .center()
 }
@@ -974,17 +979,17 @@ fn close_panel_on_the_timeline_tab_closes_the_sequence() {
 fn close_panel_group_keeps_the_timeline_and_closes_the_sequence() {
     let mut h = demo_harness();
     let ctx = h.ctx.clone();
-    menus::invoke(h.state_mut(), &ctx, "window.dockPanel", json!({"panel": "Info", "anchor": "Timeline", "zone": "center"})).unwrap();
+    menus::invoke(h.state_mut(), &ctx, "window.dockPanel", json!({"panel": "Text", "anchor": "Timeline", "zone": "center"})).unwrap();
     for _ in 0..3 {
         step(&mut h);
     }
-    assert!(same_group(&h.state().ui.dock, PanelKind::Info, PanelKind::Timeline));
+    assert!(same_group(&h.state().ui.dock, PanelKind::Text, PanelKind::Timeline));
     let active = h.state().session.state.active_sequence.unwrap();
-    tab_menu(&mut h, "panel.tab.Info", "Close Tab Group");
+    tab_menu(&mut h, "panel.tab.Text", "Close Tab Group");
     let state = h.state();
     assert!(!state.session.state.open_sequences.contains(&active), "the sequence stays open");
     assert!(state.ui.dock.is_visible(PanelKind::Timeline), "the Timeline closed");
-    assert!(!state.ui.dock.contains(&PanelKind::Info), "Info stays open");
+    assert!(!state.ui.dock.contains(&PanelKind::Text), "Text stays open");
 }
 
 /// With the header in the macOS title-bar strip, a floating window saved at the top of the

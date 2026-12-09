@@ -31,9 +31,9 @@ pub fn demo_session() -> Session {
     session
 }
 
-/// The usual harness: a 1600×980 window that may take up to 10 000 steps to settle.
+/// The usual harness: a 2560×1440 window that may take up to 10 000 steps to settle.
 pub fn builder() -> HarnessBuilder<FilmcraftApp> {
-    Harness::builder().with_size(egui::vec2(1600.0, 980.0)).with_max_steps(10_000)
+    Harness::builder().with_size(egui::vec2(2560.0, 1440.0)).with_max_steps(10_000)
 }
 
 /// `FILMCRAFT_UI_SNAPSHOT_DIR`: where tests write PNGs of the window (off by default).
@@ -169,7 +169,7 @@ pub fn save_cropped<D: Drive>(d: &mut D, name: &str, prefix: Option<&str>) {
             return;
         }
     };
-    let ppp = img.width() as f32 / 1600.0;
+    let ppp = img.width() as f32 / 2560.0;
     let img = match crop {
         Some(bb) => {
             let x0 = ((bb[0] - 24.0) * ppp).max(0.0) as u32;

@@ -227,6 +227,9 @@ fn wheel_over_a_tab_strip_switches_tabs() {
         d.frames(2);
     }
     let mut d = Driver::demo();
+    // the long tab strip of the All Panels workspace (the default group has only two tabs)
+    d.ok("ui.set", json!({"workspace": "All Panels"}));
+    d.frames(3);
     assert_eq!(shown(&mut d), PanelKind::Project);
     wheel(&mut d, -40.0);
     assert_eq!(shown(&mut d), PanelKind::MediaBrowser);
