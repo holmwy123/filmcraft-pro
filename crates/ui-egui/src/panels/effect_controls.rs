@@ -1585,58 +1585,7 @@ pub(crate) fn graph_rows(
     // samples: one row of curve values per sample (a point's NaN "auto" coordinate is skipped)
     // The drags in progress show on both graphs as they happen, not when the mouse is let go:
     // the curve is sampled from a copy of the parameter that already holds the dragged values.
-    let live = {
-        let mut live = param.clone();
-        let prev = ui.data(|d| d.get_temp::<(f64, f64, u64)>(egui::Id::unique(("kfg-range", clip.0, idx, mask, pd.id))));
-        let area_h = 102.0_f64;
-        for i in 0..live.keyframes.len() {
-            let time = live.keyframes[i].time;
-            let id = egui::Id::unique(("kfg", clip.0, idx, mask, pd.id, time.0));
-            let f = lane_fraction(it, time);
-            if let Some((a, b, _)) = prev {
-                let comps = graph_components(&live.keyframes[i].value).len();
-                for ci in 0..comps {
-                    let cid = if ci == 0 { id } else { id.with(ci) };
-                    let dy: f32 = ui.data(|d| d.get_temp(cid)).unwrap_or(0.0);
-                    if dy != 0.0 && !graph_values_locked(ui.ctx()) {
-                        let dv = -f64::from(dy) / area_h * (b - a);
-                        match &mut live.keyframes[i].value {
-                            ParamValue::Float(v) => *v += dv,
-                            ParamValue::Vec2(v) if ci == 0 => v.x += dv,
-                            ParamValue::Vec2(v) => v.y += dv,
-                            _ => {}
-                        }
-                    }
-                }
-            }
-            for (side, nb) in
-                [(1.0f32, live.keyframes.get(i + 1).map(|k| k.time)), (-1.0f32, i.checked_sub(1).and_then(|j| live.keyframes.get(j)).map(|k| k.time))]
-            {
-                let hid = id.with(if side > 0.0 { "out" } else { "in" });
-                let hdx: f32 = ui.data(|d| d.get_temp(hid)).unwrap_or(0.0);
-                let Some(nb) = nb.filter(|_| hdx != 0.0) else { continue };
-                let seg = (x_of(lane_fraction(it, nb)) - x_of(f)).abs().max(1.0);
-                let k = &mut live.keyframes[i];
-                let infl = if side > 0.0 { &mut k.out_influence } else { &mut k.in_influence };
-                *infl = ((*infl as f32 * seg + hdx * side) / seg).clamp(0.01, 1.0) as f64;
-                k.interp = leg_interp(k.interp, side > 0.0);
-            }
-        }
-        // a keyframe dragged sideways in the rows above is already at its new time
-        let moves: Vec<i64> = live
-            .keyframes
-            .iter()
-            .map(|k| {
-                let d = keys.pending_delta(&KeyframeRef { clip: clip.0, effect: idx, param: pd.id.to_string(), mask, time: k.time }).0;
-                ((if it.reverse { -d } else { d }) as f64 * speed).round() as i64
-            })
-            .collect();
-        for (k, m) in live.keyframes.iter_mut().zip(moves) {
-            k.time = Tick(k.time.0 + m);
-        }
-        live.keyframes.sort_by_key(|k| k.time);
-        live
-    };
+    let live = live_param(ui, keys, clip, idx, mask, pd, param, it, lane, speed);
     let (param_now, param) = (param, &live);
     let n = (lane.width() / 2.0).max(8.0) as usize;
     let vals: Vec<Vec<f64>> = (0..=n).map(|i| graph_components(&param.value_at(to_media(i as f64 / n as f64)))).collect();
@@ -1832,6 +1781,73 @@ fn leg_interp(current: filmcraft_project::Interpolation, outgoing: bool) -> film
 /// handles still move, but a vertical drag cannot nudge a value by accident.
 fn graph_values_locked(ctx: &egui::Context) -> bool {
     ctx.data(|d| d.get_temp::<bool>(egui::Id::unique("fc-graph-values-locked"))).unwrap_or(true)
+}
+
+/// A copy of `param` that already holds the drags in progress (a keyframe or leg being moved), so
+/// the graphs show them as they happen rather than when the mouse is let go.
+#[allow(clippy::too_many_arguments)]
+fn live_param(
+    ui: &egui::Ui,
+    keys: &Interaction,
+    clip: ClipId,
+    idx: usize,
+    mask: Option<usize>,
+    pd: &filmcraft_project::ParamDef,
+    param: &filmcraft_project::Param,
+    it: &TrackItem,
+    lane: &Rect,
+    speed: f64,
+) -> filmcraft_project::Param {
+    let x_of = |f: f32| lane.min.x + f * lane.width();
+    let mut live = param.clone();
+    let prev = ui.data(|d| d.get_temp::<(f64, f64, u64)>(egui::Id::unique(("kfg-range", clip.0, idx, mask, pd.id))));
+    let area_h = 102.0_f64;
+    for i in 0..live.keyframes.len() {
+        let time = live.keyframes[i].time;
+        let id = egui::Id::unique(("kfg", clip.0, idx, mask, pd.id, time.0));
+        let f = lane_fraction(it, time);
+        if let Some((a, b, _)) = prev {
+            let comps = graph_components(&live.keyframes[i].value).len();
+            for ci in 0..comps {
+                let cid = if ci == 0 { id } else { id.with(ci) };
+                let dy: f32 = ui.data(|d| d.get_temp(cid)).unwrap_or(0.0);
+                if dy != 0.0 && !graph_values_locked(ui.ctx()) {
+                    let dv = -f64::from(dy) / area_h * (b - a);
+                    match &mut live.keyframes[i].value {
+                        ParamValue::Float(v) => *v += dv,
+                        ParamValue::Vec2(v) if ci == 0 => v.x += dv,
+                        ParamValue::Vec2(v) => v.y += dv,
+                        _ => {}
+                    }
+                }
+            }
+        }
+        for (side, nb) in [(1.0f32, live.keyframes.get(i + 1).map(|k| k.time)), (-1.0f32, i.checked_sub(1).and_then(|j| live.keyframes.get(j)).map(|k| k.time))]
+        {
+            let hid = id.with(if side > 0.0 { "out" } else { "in" });
+            let hdx: f32 = ui.data(|d| d.get_temp(hid)).unwrap_or(0.0);
+            let Some(nb) = nb.filter(|_| hdx != 0.0) else { continue };
+            let seg = (x_of(lane_fraction(it, nb)) - x_of(f)).abs().max(1.0);
+            let k = &mut live.keyframes[i];
+            let infl = if side > 0.0 { &mut k.out_influence } else { &mut k.in_influence };
+            *infl = ((*infl as f32 * seg + hdx * side) / seg).clamp(0.01, 1.0) as f64;
+            k.interp = leg_interp(k.interp, side > 0.0);
+        }
+    }
+    // a keyframe dragged sideways in the rows above is already at its new time
+    let moves: Vec<i64> = live
+        .keyframes
+        .iter()
+        .map(|k| {
+            let d = keys.pending_delta(&KeyframeRef { clip: clip.0, effect: idx, param: pd.id.to_string(), mask, time: k.time }).0;
+            ((if it.reverse { -d } else { d }) as f64 * speed).round() as i64
+        })
+        .collect();
+    for (k, m) in live.keyframes.iter_mut().zip(moves) {
+        k.time = Tick(k.time.0 + m);
+    }
+    live.keyframes.sort_by_key(|k| k.time);
+    live
 }
 
 /// One parameter's keyframe diamonds on its graph, with the Bezier influence handles.
