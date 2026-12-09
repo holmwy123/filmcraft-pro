@@ -107,6 +107,37 @@ fn dragging_an_out_edge_inward_trims_the_clip() {
     assert_eq!(d.undo_steps(), undo0 + 1, "one undo step");
 }
 
+/// Spec 2.5: dragging a clip's edge with the ripple tool slides the later clips along while the
+/// button is still down, so no gap shows, and the release leaves them there.
+#[test]
+fn the_ripple_tool_slides_later_clips_live() {
+    let mut d = Driver::demo_snap_off();
+    d.ok("ui.set", json!({"tool": "ripple"}));
+    let (city, dunes) = (d.v1_clip(CITY), d.v1_clip(DUNES));
+    let (_, x1, y) = d.edges(city);
+    let left = |d: &mut Driver, id: u64| {
+        let key = format!("timeline.clip.{id}");
+        let els = d.ok("ui.elements", json!({"prefix": key}));
+        els.as_array().unwrap().iter().find(|e| e["id"] == key.as_str()).unwrap()["rect"][0].as_f64().unwrap()
+    };
+    let before = left(&mut d, dunes);
+    let at = pos2(x1 - 3.0, y);
+    let push = |d: &mut Driver, e: egui::Event| d.parts().0.input_mut().events.push(e);
+    push(&mut d, egui::Event::PointerMoved(at));
+    d.frames(1);
+    push(&mut d, egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed: true, modifiers: Default::default() });
+    d.frames(1);
+    for i in 1..=20 {
+        push(&mut d, egui::Event::PointerMoved(pos2(at.x - 3.0 * i as f32, y)));
+        d.frames(1);
+    }
+    let during = left(&mut d, dunes);
+    assert!(during < before - 20.0, "the later clip slid left while dragging: {before} -> {during}");
+    push(&mut d, egui::Event::PointerButton { pos: pos2(at.x - 60.0, y), button: egui::PointerButton::Primary, pressed: false, modifiers: Default::default() });
+    d.frames(3);
+    assert_eq!(d.span(city).1, d.span(dunes).0, "no gap after the release");
+}
+
 /// Duplicate frame markers stay inside a clip while its Out edge is dragged in, and follow the
 /// trim once it is released.
 #[test]

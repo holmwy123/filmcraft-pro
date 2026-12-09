@@ -44,11 +44,24 @@ pub(super) fn preview_drag(
                 edited.insert(*clip, e);
             }
         }
-        Drag::Trim { clip, edge, delta, linked, .. } => {
+        Drag::Trim { clip, edge, mode, delta, linked, .. } => {
             let ids = if *linked { filmcraft_engine::commands::with_links(&app.session, &[*clip]) } else { vec![*clip] };
-            for c in ids {
-                if let Some((_, it)) = seq.find_item(c) {
+            for c in &ids {
+                if let Some((_, it)) = seq.find_item(*c) {
                     moved(it, *edge, *delta);
+                }
+            }
+            // a ripple trim closes its gap live: every later clip on the trimmed tracks (and the
+            // sync-locked ones) slides along, as the release will leave them
+            if *mode == filmcraft_edit::TrimMode::Ripple && *delta != Tick::ZERO {
+                let shift = if *edge == filmcraft_edit::Edge::In { -*delta } else { *delta };
+                for (tid, it) in ids.iter().filter_map(|c| seq.find_item(*c)) {
+                    let from = if *edge == filmcraft_edit::Edge::In { it.start + Tick(1) } else { it.end() };
+                    for tr in seq.all_tracks().filter(|tr| !tr.locked && (tr.id == tid || tr.sync_lock)) {
+                        for i in tr.items.iter().filter(|i| i.start >= from && !ids.contains(&i.id)) {
+                            out.entry(i.id).or_insert((i.start + shift, i.duration, None));
+                        }
+                    }
                 }
             }
         }
@@ -880,6 +893,21 @@ fn drag_update(app: &mut FilmcraftApp, ui: &mut egui::Ui, resp: &egui::Response,
         // a slip shows its offset at the pointer as well as in the Slip Monitor
         if matches!(app.tl.drag, Some(Drag::Slip { .. })) {
             crate::panels::slip_monitor::paint_timeline_offset(app, ui.painter(), p);
+        }
+        // a clip move or an edge trim shows its signed offset (and a trim the new length) in a tag
+        // under the pointer
+        let tag = match &app.tl.drag {
+            Some(Drag::Move { offset, .. }) => Some(crate::panels::slip_monitor::signed_timecode(app, *offset)),
+            Some(Drag::Trim { clip, edge, delta, .. }) => seq.find_item(*clip).map(|(_, it)| {
+                let dur = if *edge == filmcraft_edit::Edge::In { it.duration - *delta } else { it.duration + *delta };
+                let mut f = crate::panels::slip_monitor::signed_timecode(app, *delta);
+                f.push_str(&format!("  Δ {}", crate::panels::slip_monitor::signed_timecode(app, dur).trim_start_matches('+')));
+                f
+            }),
+            _ => None,
+        };
+        if let Some(tag) = tag {
+            crate::panels::slip_monitor::paint_tag(app, ui.painter(), p, &tag);
         }
         // auto-scroll when dragging near the edges
         if !matches!(app.tl.drag, Some(Drag::Pan { .. }) | Some(Drag::ZoomBar { .. }) | Some(Drag::Volume(_))) {

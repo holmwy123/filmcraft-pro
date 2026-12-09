@@ -195,10 +195,21 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
 /// it), in a small tag under `at`.
 pub fn paint_timeline_offset(app: &FilmcraftApp, p: &Painter, at: Pos2) {
     let Some(info) = current(app) else { return };
-    let t = app.tokens;
     let tc = offset_timecode(app, &info);
-    let font = Tokens::semibold(11.0);
-    let galley = p.layout_no_wrap(tc, font, t.text);
+    paint_tag(app, p, at, &tc);
+}
+
+/// A signed offset in sequence timecode (`+00:00:05:20`) for the tag a timeline drag shows.
+pub fn signed_timecode(app: &FilmcraftApp, ticks: filmcraft_time::Tick) -> String {
+    let (rate, df) = app.session.active_sequence().map(|q| (q.settings.frame_rate, q.settings.drop_frame)).unwrap_or_default();
+    let tc = format_time(filmcraft_time::Tick(ticks.0.abs()), rate, df, TimeDisplay::Timecode, 48000);
+    format!("{}{tc}", if ticks.0 < 0 { "-" } else { "+" })
+}
+
+/// A small dark tag with `text` just under `at`: the offset box of a clip drag.
+pub fn paint_tag(app: &FilmcraftApp, p: &Painter, at: Pos2, text: &str) {
+    let t = app.tokens;
+    let galley = p.layout_no_wrap(text.to_string(), Tokens::semibold(11.0), t.text);
     let r = Rect::from_center_size(at + vec2(0.0, 26.0), galley.size() + vec2(12.0, 6.0));
     p.rect_filled(r, 4.0, Color32::from_black_alpha(200));
     p.rect_stroke(r, 4.0, Stroke::new(1.0, Color32::from_gray(90)), StrokeKind::Inside);

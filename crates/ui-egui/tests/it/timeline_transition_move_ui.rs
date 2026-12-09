@@ -91,8 +91,8 @@ fn dragging_a_clip_carries_its_fade_in_the_preview_and_on_the_drop() {
     for i in 1..=6 {
         pointer(&mut h, pos2(x0 + 20.0 * i as f32, y), None);
     }
-    // mid-drag: the fade follows the clip's ghost, keeping its offset to the clip edge
-    let gap_mid = rect(&h, &format!("timeline.transition.{}", tr0.id.0)).min.x - rect(&h, &format!("timeline.clip.{}", a0.id.0)).min.x;
+    // mid-drag: the fade follows the clip's ghost (the originals stay put), keeping its offset to the clip edge
+    let gap_mid = rect(&h, &format!("timeline.transition.{}.copy", tr0.id.0)).min.x - rect(&h, &format!("timeline.clip.{}.copy", a0.id.0)).min.x;
     assert!((gap_mid - gap_before).abs() < 1.0, "fade lagged behind: gap {gap_before} -> {gap_mid}");
     pointer(&mut h, pos2(x0 + 140.0, y), Some(false));
     let q1 = h.state().session.active_sequence().unwrap().clone();
@@ -118,7 +118,7 @@ fn dragging_both_clips_of_a_cut_carries_the_transition() {
     for i in 1..=6 {
         pointer(&mut h, pos2(a_rect.center().x + 20.0 * i as f32, y), None);
     }
-    let gap_mid = rect(&h, &format!("timeline.transition.{}", tr0.id.0)).min.x - rect(&h, &format!("timeline.clip.{}", a0.id.0)).min.x;
+    let gap_mid = rect(&h, &format!("timeline.transition.{}.copy", tr0.id.0)).min.x - rect(&h, &format!("timeline.clip.{}.copy", a0.id.0)).min.x;
     assert!((gap_mid - gap_before).abs() < 1.0, "transition lagged: gap {gap_before} -> {gap_mid}");
     pointer(&mut h, pos2(a_rect.center().x + 140.0, y), Some(false));
     let q1 = h.state().session.active_sequence().unwrap().clone();
@@ -152,7 +152,7 @@ fn dragging_two_clips_drops_the_transition_on_the_cut_that_stayed() {
     // mid-drag: the X↔Y transition stays on its cut (the drop will remove it), the Y↔Z one
     // follows the pair
     assert_eq!(rect(&h, &format!("timeline.transition.{}", xy0.id.0)), xy_rect, "the X↔Y transition stays on its cut while dragging");
-    let gap_mid = rect(&h, &format!("timeline.transition.{}", yz0.id.0)).min.x - rect(&h, &format!("timeline.clip.{}", y0.id.0)).min.x;
+    let gap_mid = rect(&h, &format!("timeline.transition.{}.copy", yz0.id.0)).min.x - rect(&h, &format!("timeline.clip.{}.copy", y0.id.0)).min.x;
     assert!((gap_mid - gap_before).abs() < 1.0, "Y↔Z transition lagged: gap {gap_before} -> {gap_mid}");
     pointer(&mut h, pos2(x0p + 140.0, y_center), Some(false));
     let q1 = h.state().session.active_sequence().unwrap().clone();
@@ -258,8 +258,8 @@ fn dragging_a_clip_to_another_track_carries_its_fade_in_the_preview() {
     }
     // mid-drag: the fade previews where the drop will put it, on the V2 row, still keeping its
     // offset to the clip
-    let tr_mid = rect(&h, &format!("timeline.transition.{}", tr0.id.0));
-    let clip_mid = rect(&h, &format!("timeline.clip.{}", a0.id.0));
+    let tr_mid = rect(&h, &format!("timeline.transition.{}.copy", tr0.id.0));
+    let clip_mid = rect(&h, &format!("timeline.clip.{}.copy", a0.id.0));
     // a transition's band starts 17 px into its row (the clip body starts 1 px past the row edges)
     let band = v2_rect.min.y + 16.0;
     assert!((tr_mid.min.y - band).abs() < 1.0, "fade not previewed on the destination row: {tr_mid:?} (band at {band})");

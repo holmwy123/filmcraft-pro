@@ -297,7 +297,7 @@ fn speed_duration_from_the_clip_menu_opens_the_dialog() {
     let dlg = d.app().ui.clip_dialog.clone().expect("the dialog opened");
     assert_eq!(dlg.command, "clip.speedDuration");
     assert_eq!(dlg.params["speed"], json!(100.0), "starts at the clip's speed");
-    assert!(d.has("speedDuration.reverse") && d.has("speedDuration.interpolation.frameBlending"));
+    assert!(d.has("speedDuration.reverse") && d.has("speedDuration.interpolation"));
     d.click("speedDuration.cancel");
     assert!(d.app().ui.clip_dialog.is_none());
     assert_eq!(d.v1(0).speed, 1.0, "Cancel leaves it");
@@ -306,6 +306,8 @@ fn speed_duration_from_the_clip_menu_opens_the_dialog() {
     if let Some(dlg) = d.app().ui.clip_dialog.as_mut() {
         dlg.params["speed"] = json!(200.0);
     }
+    // interpolation is a drop-down: open it, then pick
+    d.click("speedDuration.interpolation");
     d.click("speedDuration.interpolation.frameBlending");
     d.click("speedDuration.ok");
     let got = d.v1(0);

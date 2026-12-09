@@ -170,7 +170,7 @@ pub(super) fn draw_headers(app: &mut FilmcraftApp, ui: &mut egui::Ui, seq: &Sequ
         // track or the last audio track, which also reaches into the empty space past it
         let header_column = Rect::from_min_max(pos2(hrect.min.x, clip_rect.min.y), pos2(hrect.max.x, clip_rect.max.y));
         let last_audio = r.kind == TrackKind::Audio && r.index + 1 == seq.audio_tracks.len();
-        let bottom = Rect::from_min_max(pos2(hrect.min.x, hrect.max.y - 3.0), pos2(hrect.max.x, hrect.max.y + 2.0));
+        let bottom = Rect::from_min_max(pos2(hrect.min.x, hrect.max.y - 5.0), pos2(hrect.max.x, hrect.max.y + 3.0));
         let top = (r.kind == TrackKind::Video && r.index + 1 == seq.video_tracks.len())
             .then(|| ("resizeTop", Rect::from_min_max(pos2(hrect.min.x, hrect.min.y - 2.0), pos2(hrect.max.x, hrect.min.y + 3.0)).intersect(header_column)));
         for (name, edge) in std::iter::once(("resize", bottom.intersect(if last_audio { header_column } else { visible }))).chain(top) {
@@ -185,8 +185,14 @@ pub(super) fn draw_headers(app: &mut FilmcraftApp, ui: &mut egui::Ui, seq: &Sequ
             if eresp.dragged() {
                 let d = eresp.drag_delta().y * if r.kind == TrackKind::Video { -1.0 } else { 1.0 };
                 // only this track changes height; the others keep theirs
-                let h = r.rect.height();
-                app.ui.timeline.track_h.insert(r.track.0, (h + d).clamp(22.0, 220.0));
+                // in the video half the border resizes the track BELOW the line (the one nearer
+                // the audio half), as in the reference; V1's own bottom edge and the top edge stay
+                // with their own track
+                let below = (r.kind == TrackKind::Video && name == "resize" && r.index > 0)
+                    .then(|| rows.iter().find(|o| o.kind == TrackKind::Video && o.index + 1 == r.index))
+                    .flatten();
+                let (id, h) = below.map_or((r.track.0, r.rect.height()), |o| (o.track.0, o.rect.height()));
+                app.ui.timeline.track_h.insert(id, (h + d).clamp(22.0, 220.0));
             }
         }
         let resp = ui.interact(

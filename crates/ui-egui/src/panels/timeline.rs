@@ -630,7 +630,10 @@ fn draw_clips(
     preview_drag(app, seq, &mut previews, &mut edited);
     // Option-drag copies: the clips stay where they are and their copies follow the pointer
     let copying = matches!(app.tl.drag, Some(Drag::Move { copy: true, .. }));
-    let copies: Vec<(ClipId, (Tick, Tick, Option<TrackId>))> = if copying { previews.drain().collect() } else { Vec::new() };
+    // a plain move works the same way (spec 2.2): the clips stay drawn where they are and a ghost
+    // follows the pointer; nothing else on the timeline changes until the release
+    let ghosting = matches!(app.tl.drag, Some(Drag::Move { new_track: None, .. }));
+    let copies: Vec<(ClipId, (Tick, Tick, Option<TrackId>))> = if ghosting { previews.drain().collect() } else { Vec::new() };
     if copying {
         ctx.set_cursor_icon(CursorIcon::Copy);
     }
@@ -714,7 +717,7 @@ fn draw_clips(
                 app.auto.add(&format!("timeline.clip.{}.copy", cid.0), body.intersect(content), &it.name);
             }
         }
-        paint_track_edits(app, painter, seq, rows, layout, content, vclip, aclip, t, copying);
+        paint_track_edits(app, painter, seq, rows, layout, content, vclip, aclip, t, ghosting);
     }
 }
 
@@ -731,7 +734,7 @@ fn paint_track_edits(
     vclip: Rect,
     aclip: Rect,
     t: Tokens,
-    copying: bool,
+    ghosting: bool,
 ) {
     // transitions a clip drag carries, keyed by the row they land on: a carried transition draws
     // where the drop leaves it — also when that is another track, so a fade dragged from V1 to V2
@@ -782,13 +785,13 @@ fn paint_track_edits(
             // (start, end, is the copy's ghost): a plain move's carried transition draws where
             // the drop leaves it (appended below), a copy keeps the original at home, and one
             // that is not carried stays on its cut
-            if carried.is_some() && !copying {
+            if carried.is_some() && !ghosting {
                 continue;
             }
             draws.push((trn, start, end, false));
         }
         for (trn, s, e) in carried_transitions.get(&r.track).into_iter().flatten() {
-            draws.push((trn, *s, *e, copying));
+            draws.push((trn, *s, *e, ghosting));
         }
         for (trn, start, end, ghost) in draws {
             let x0 = layout.x_of(start);

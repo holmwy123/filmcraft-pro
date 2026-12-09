@@ -655,13 +655,18 @@ pub fn show(app: &mut FilmcraftApp, ctx: &egui::Context) {
                 check(ui, &mut elems, pre, p, "maintainPitch", tl!("Maintain Audio Pitch"), true);
                 check(ui, &mut elems, pre, p, "ripple", tl!("Ripple Edit, Shifting Trailing Clips"), true);
                 ui.label(RichText::new(tl!("Time Interpolation")).strong());
-                for m in filmcraft_project::TimeInterpolation::ALL {
-                    let r = ui.radio(p["interpolation"].as_str() == Some(m.name()), crate::i18n::t(m.label()));
-                    push(&mut elems, format!("{pre}.interpolation.{}", m.name()), &r, m.label());
-                    if r.clicked() {
-                        p["interpolation"] = json!(m.name());
+                let current = filmcraft_project::TimeInterpolation::ALL.into_iter().find(|m| p["interpolation"].as_str() == Some(m.name()));
+                let shown = current.map_or_else(String::new, |m| crate::i18n::t(m.label()).to_string());
+                let combo = crate::legacy_dropdown::Dropdown::from_id_salt((pre, "interpolation")).selected_text(shown).width(180.0).show_ui(ui, |ui| {
+                    for m in filmcraft_project::TimeInterpolation::ALL {
+                        let r = ui.selectable_label(p["interpolation"].as_str() == Some(m.name()), crate::i18n::t(m.label()));
+                        push(&mut elems, format!("{pre}.interpolation.{}", m.name()), &r, m.label());
+                        if r.clicked() {
+                            p["interpolation"] = json!(m.name());
+                        }
                     }
-                }
+                });
+                push(&mut elems, format!("{pre}.interpolation"), &combo.response, "Time Interpolation");
             }
             "file.closeProject" | "app.quit" | "file.open" => {
                 ui.label(tlf!("Save changes to “{project_name}” before closing?", project_name));
