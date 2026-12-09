@@ -114,3 +114,21 @@ fn transcribe_is_disabled_without_speech_to_text() {
     d.frames(3);
     assert_eq!(d.harness.state().session.history.undo.len(), undo, "nothing ran");
 }
+
+/// Sequence > Transcribe Sequence with no speech model on disk offers the download (as the text
+/// panel's Transcribe does) instead of ending in an error with no way forward.
+#[test]
+fn the_menu_transcribe_offers_the_model_download() {
+    let mut d = Driver::demo();
+    let models = d.ok("engine.execute", json!({"command": "transcript.models", "params": {}}));
+    let default = models["default"].as_str().unwrap_or_default().to_string();
+    let missing = models["models"].as_array().and_then(|v| v.iter().find(|m| m["id"] == json!(default))).is_some_and(|m| m["installed"] != json!(true));
+    if !filmcraft_engine::transcript::speech_available() || !missing {
+        return;
+    }
+    d.ok("ui.menu.invoke", json!({"id": "sequence.transcribe"}));
+    d.frames(3);
+    d.ok("ui.click", json!({"id": "transcribe.ok"}));
+    d.frames(3);
+    assert!(d.harness.state().ui.model_prompt.is_some(), "the download prompt opened");
+}

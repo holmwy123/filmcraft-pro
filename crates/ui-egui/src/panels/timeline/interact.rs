@@ -389,16 +389,29 @@ fn hover_cursor(app: &mut FilmcraftApp, ui: &mut egui::Ui, seq: &Sequence, layou
         if let Grab::Edge { track, clip, edge, kind } = g {
             crate::panels::trim_monitor::paint_hover_bracket(ui.painter(), seq, layout, track, clip, edge, kind);
         }
-        // razor preview line
+        // razor preview line: through the hovered clip and its linked parts (every track with
+        // Shift), with a light line through the ruler
         if tool == Tool::Razor
-            && let Grab::Other(Hit::Clip { track, .. }) = g
-            && let Some(row) = layout.rows.iter().find(|r| r.track == track)
+            && let Grab::Other(Hit::Clip { clip, .. }) = g
         {
             let t = snap(app, seq, layout, rate.snap_nearest(layout.tick_at(p.x)), &[]);
             let x = layout.x_of(t);
-            ui.painter().line_segment([pos2(x, row.rect.min.y), pos2(x, row.rect.max.y)], Stroke::new(1.0, Color32::WHITE));
+            let ids = if ctx.input(|i| i.modifiers.shift) { Vec::new() } else { filmcraft_engine::commands::with_links(&app.session, &[clip]) };
+            let shift = ids.is_empty();
+            for row in &layout.rows {
+                let hit = shift || seq.find_item(row_first_item(seq, row.track, &ids)).is_some();
+                if hit {
+                    ui.painter().line_segment([pos2(x, row.rect.min.y), pos2(x, row.rect.max.y)], Stroke::new(1.0, Color32::WHITE));
+                }
+            }
+            ui.painter().line_segment([pos2(x, layout.ruler.min.y), pos2(x, layout.ruler.max.y)], Stroke::new(1.0, Color32::from_white_alpha(120)));
         }
     }
+}
+
+/// The first of `ids` on `track`, or an id that is on no track.
+fn row_first_item(seq: &Sequence, track: TrackId, ids: &[ClipId]) -> ClipId {
+    ids.iter().copied().find(|c| seq.track(track).is_some_and(|t| t.item(*c).is_some())).unwrap_or(ClipId(u64::MAX))
 }
 
 /// The press frame: remember what was under the pointer, jump the playhead on a ruler press,

@@ -544,6 +544,29 @@ pub fn caption_properties(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect)
     run(app, ui, actions);
 }
 
+/// FilmCraft Pro: when the default speech model is not on disk,
+/// give back the prompt for it (Transcribe, from the panel or from the Sequence menu, waits for it).
+pub(crate) fn speech_model_prompt(session: &mut filmcraft_engine::Session) -> Option<crate::state::ModelPrompt> {
+    let models = session.execute("transcript.models", json!({})).unwrap_or_default();
+    let default = models["default"].as_str().unwrap_or_default().to_string();
+    let entry = models["models"].as_array().and_then(|v| v.iter().find(|m| m["id"] == json!(default))).cloned().unwrap_or_default();
+    if !entry.is_object() || entry["installed"] == json!(true) {
+        return None;
+    }
+    Some(crate::state::ModelPrompt {
+        title: tl!("Download the speech-to-text model?").into(),
+        detail: tlf!(
+            "{name} ({mb} MB) is downloaded once from {url} ({license}) and kept in FilmCraft's data folder. Transcribe needs it; click Transcribe again when it's done.",
+            name = entry["name"].as_str().unwrap_or(&default),
+            mb = entry["size"].as_u64().unwrap_or(0) / 1_000_000,
+            url = entry["source"].as_str().unwrap_or_default(),
+            license = entry["license"].as_str().unwrap_or_default()
+        ),
+        command: "transcript.downloadModel".into(),
+        params: json!({"model": default, "background": true}),
+    })
+}
+
 /// A caption's text in reading order ([`crate::rtl::Lines`]) in place of its `TextEdit`, which
 /// shows right-to-left words in logical order. A click hands focus to the `TextEdit` (`id`), so the
 /// text is edited in logical order and shown in reading order again when the field loses focus.
@@ -597,22 +620,8 @@ fn transcript(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
         }
         if available && resp.clicked() {
             // FilmCraft Pro: without the speech model on disk, offer to download it first
-            let models = app.session.execute("transcript.models", json!({})).unwrap_or_default();
-            let default = models["default"].as_str().unwrap_or_default().to_string();
-            let entry = models["models"].as_array().and_then(|v| v.iter().find(|m| m["id"] == json!(default))).cloned().unwrap_or_default();
-            if entry.is_object() && entry["installed"] != json!(true) {
-                app.ui.model_prompt = Some(crate::state::ModelPrompt {
-                    title: tl!("Download the speech-to-text model?").into(),
-                    detail: tlf!(
-                        "{name} ({mb} MB) is downloaded once from {url} ({license}) and kept in FilmCraft's data folder. Transcribe needs it; click Transcribe again when it's done.",
-                        name = entry["name"].as_str().unwrap_or(&default),
-                        mb = entry["size"].as_u64().unwrap_or(0) / 1_000_000,
-                        url = entry["source"].as_str().unwrap_or_default(),
-                        license = entry["license"].as_str().unwrap_or_default()
-                    ),
-                    command: "transcript.downloadModel".into(),
-                    params: json!({"model": default, "background": true}),
-                });
+            if let Some(prompt) = speech_model_prompt(&mut app.session) {
+                app.ui.model_prompt = Some(prompt);
             } else {
                 actions.push(("transcript.generate".into(), json!({})));
             }

@@ -792,6 +792,14 @@ fn command_list(app: &mut FilmcraftApp, ui: &mut egui::Ui, height: f32, t: &Toke
             "Search commands or keys",
         );
         app.auto.add("shortcuts.search", r.rect, "Search");
+        // the cursor starts in the search box when the editor opens: a frame the dialog was not
+        // drawn in just before means it was opened now
+        let (seen, frame) = (egui::Id::unique("shortcut-editor-seen"), ui.ctx().cumulative_pass_nr());
+        let last: Option<u64> = ui.ctx().data(|d| d.get_temp(seen));
+        if last.is_none_or(|l| l + 2 < frame) {
+            r.request_focus();
+        }
+        ui.ctx().data_mut(|d| d.insert_temp(seen, frame));
         app.shortcut_editor.search = q;
         if let Some(sel) = app.shortcut_editor.selected.clone() {
             ui.label(RichText::new(tlf!("Selected: {command}", command = label_of(app, &sel))).size(12.0).color(t.text_dim));
@@ -809,7 +817,7 @@ fn command_list(app: &mut FilmcraftApp, ui: &mut egui::Ui, height: f32, t: &Toke
     ui.painter().text(pos2(hr.min.x + w * 0.58, hr.center().y), Align2::LEFT_CENTER, tl!("Shortcut"), Tokens::semibold(12.5), t.text_dim);
     egui::ScrollArea::vertical().id_salt("shortcuts-list").max_height(height - 50.0).auto_shrink([false, false]).show(ui, |ui| {
         let mut last_cat = String::new();
-        for (i, row) in rows.iter().enumerate() {
+        for row in rows.iter() {
             let id = row["id"].as_str().unwrap_or("").to_string();
             let cat = row["category"].as_str().unwrap_or("").to_string();
             if cat != last_cat {
@@ -823,10 +831,11 @@ fn command_list(app: &mut FilmcraftApp, ui: &mut egui::Ui, height: f32, t: &Toke
             let selected = app.shortcut_editor.selected.as_deref() == Some(id.as_str());
             let bg = if selected {
                 t.row_selected
-            } else if i % 2 == 0 {
-                t.app_bg
+            } else if resp.hovered() {
+                // one background for the whole list, a lighter row under the pointer
+                t.hover
             } else {
-                t.row_alt
+                t.app_bg
             };
             ui.painter().rect_filled(r, 0.0, bg);
             ui.painter().text(

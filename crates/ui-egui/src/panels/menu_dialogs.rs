@@ -1066,6 +1066,13 @@ fn run(app: &mut FilmcraftApp, d: &ClipDialogDraft) -> Result<Option<String>, St
             if cmd == "markers.addFlashCue" && q["name"].as_str().is_some_and(str::is_empty) {
                 q.as_object_mut().map(|m| m.remove("name"));
             }
+            // no speech model on disk: offer the download instead of a dead-end error
+            if cmd == "sequence.transcribe"
+                && let Some(prompt) = crate::panels::text::speech_model_prompt(s)
+            {
+                app.ui.model_prompt = Some(prompt);
+                return Ok(None);
+            }
             if cmd == "sequence.transcribe" && q["language"] == "auto" {
                 q.as_object_mut().map(|m| m.remove("language"));
             }

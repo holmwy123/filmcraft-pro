@@ -13,6 +13,16 @@ use crate::theme::Tokens;
 /// Height of the header bar. With `integrated_titlebar` it sits in the macOS title-bar strip.
 pub const HEIGHT: f32 = 38.0;
 
+/// The native window title (and so the taskbar) marks unsaved changes with "*" after the project.
+fn sync_native_title(app: &FilmcraftApp, ctx: &egui::Context) {
+    let native = format!("{}{} - FilmCraft Pro", app.session.project.name, if app.session.is_dirty() { "*" } else { "" });
+    let key = egui::Id::unique("native-window-title");
+    if ctx.data(|d| d.get_temp::<String>(key)).as_deref() != Some(native.as_str()) {
+        ctx.send_viewport_cmd(egui::ViewportCommand::Title(native.clone()));
+        ctx.data_mut(|d| d.insert_temp(key, native));
+    }
+}
+
 /// Draws the header bar in `rect` and handles its clicks: Home, the mode tabs, the workspace name
 /// and its menu (the workspaces, then Reset to Saved Layout, Save Changes to this Workspace, Save as
 /// New Workspace… and Edit Workspaces…), Discord and the quick actions.
@@ -73,6 +83,7 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
     }
     // Document title, centred
     let title = if app.session.is_dirty() { tlf!("{name} - Edited", name = app.session.project.name) } else { app.session.project.name.clone() };
+    sync_native_title(app, ui.ctx());
     // Right cluster: icons at ~38 pt pitch, then workspace name in caps.
     let mut rx = rect.max.x - 14.0;
     let mut btn = |ui: &mut egui::Ui, icon: Icon, id: &str, tip: &str, app: &mut FilmcraftApp| -> egui::Response {
