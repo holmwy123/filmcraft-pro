@@ -208,13 +208,8 @@ fn captions(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
             }
             shown += 1;
             let selected = sel.contains(&c.id);
-            let fill = if selected {
-                t.row_selected
-            } else if n % 2 == 1 {
-                t.row_alt
-            } else {
-                Color32::TRANSPARENT
-            };
+            // one background for the whole list (the reference does not stripe it)
+            let fill = if selected { t.row_selected } else { Color32::TRANSPARENT };
             let frame = egui::Frame::NONE.fill(fill).inner_margin(egui::Margin::symmetric(6, 4)).corner_radius(3.0);
             let fr = frame.show(ui, |ui| {
                 ui.horizontal_top(|ui| {

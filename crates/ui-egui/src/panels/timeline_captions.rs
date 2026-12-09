@@ -21,8 +21,8 @@ use crate::theme::Tokens;
 /// Height of one caption track row.
 pub const ROW_H: f32 = 28.0;
 /// Caption block colours (fill, selected fill).
-const FILL: Color32 = Color32::from_rgb(0x6b, 0x4f, 0x8f);
-const FILL_SEL: Color32 = Color32::from_rgb(0x8c, 0x6c, 0xb4);
+const FILL: Color32 = Color32::from_rgb(0xa8, 0x6a, 0x2e);
+const FILL_SEL: Color32 = Color32::from_rgb(0xc4, 0x80, 0x3c);
 
 /// Row rects (full width incl. header) for each caption track, top first.
 pub fn rows(area: Rect, n: usize) -> Vec<Rect> {
@@ -149,7 +149,7 @@ pub fn paint(app: &mut FilmcraftApp, ui: &mut egui::Ui, seq: &Sequence, area: Re
         if eresp.clicked() {
             actions.push(("captions.setTrack".into(), json!({"track": tr.id.0, "enabled": !tr.enabled})));
         }
-        let name = format!("{} · {}", tr.name, crate::i18n::t(tr.format.label()));
+        let name = tr.name.clone();
         painter.with_clip_rect(Rect::from_min_max(pos2(hrect.min.x + 86.0, row.min.y), pos2(hrect.max.x - 4.0, row.max.y))).text(
             pos2(hrect.min.x + 90.0, row.center().y),
             Align2::LEFT_CENTER,
