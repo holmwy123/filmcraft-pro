@@ -65,7 +65,7 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
     let set = |actions: &mut Actions, param: &str, v: Value| actions.push(json!({"clip": clip.0, "effect": idx, "param": param, "value": v}));
     let mut sections: Vec<&'static str> = Vec::new();
     let mut lut_actions: Vec<(&'static str, Value)> = Vec::new();
-    egui::ScrollArea::vertical().auto_shrink([false, false]).show(&mut bui, |ui| {
+    egui::ScrollArea::vertical().auto_shrink([false, false]).wheel_scroll_multiplier(egui::vec2(1.0, 3.0)).show(&mut bui, |ui| {
         if open_section(ui, app, &e, "Basic Correction", "basic_on", "basic", &mut sections) {
             lut_combo(ui, app, &e, "input_lut", tl!("Input LUT"), true, &mut lut_actions);
             sub(ui, &t, tl!("Color"));
@@ -81,7 +81,8 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
                 ("whites", tl!("Whites")),
                 ("blacks", tl!("Blacks")),
             ] {
-                slider(ui, &e, mt, id, label, None, &t, &mut actions, clip, idx);
+                let r = slider(ui, &e, mt, id, label, None, &t, &mut actions, clip, idx);
+                auto_rows.push((format!("lumetri.param.{id}"), r, label));
             }
             if hdr {
                 sub(ui, &t, tl!("HDR"));
@@ -428,7 +429,13 @@ fn section(ui: &mut egui::Ui, app: &mut FilmcraftApp, name: &str, on: bool) -> (
             app.ui.collapsed_fx.push(key.clone());
             app.ui.expanded_fx.retain(|k| *k != key);
         } else {
+            // an accordion: opening a section closes the one that was open (the first one starts
+            // open, so it is closed explicitly)
+            app.ui.expanded_fx.retain(|k| !k.starts_with("lumetri2:"));
             app.ui.collapsed_fx.retain(|k| *k != key);
+            if name != "Basic Correction" && !app.ui.collapsed_fx.iter().any(|k| k == "lumetri2:Basic Correction") {
+                app.ui.collapsed_fx.push("lumetri2:Basic Correction".into());
+            }
             app.ui.expanded_fx.push(key);
         }
     }
@@ -499,11 +506,25 @@ fn slider(
         Stroke::new(1.5, if resp.dragged() { t.hot_text } else { Color32::from_rgb(0xb0, 0xb0, 0xb0) }),
     );
     let mut out = None;
-    if (resp.dragged() || resp.clicked())
+    if resp.clicked()
         && let Some(p) = resp.interact_pointer_pos()
     {
         let nf = ((p.x - track.min.x) / track.width()).clamp(0.0, 1.0) as f64;
         out = Some(soft_min + nf * (soft_max - soft_min));
+    } else if resp.dragged() {
+        // dragging the knob is fine: a tenth of the way the knob itself travels (the blue number
+        // is the fast scrub), as in the reference. The value is worked out from where the drag
+        // began, so the small steps are not lost to the rounding of each frame.
+        let key = resp.id.with("knob-start");
+        if resp.drag_started() {
+            ui.data_mut(|d| d.insert_temp(key, v));
+        }
+        if let (Some(from), Some(origin), Some(now)) =
+            (ui.data(|d| d.get_temp::<f64>(key)), ui.input(|i| i.pointer.press_origin()), resp.interact_pointer_pos())
+        {
+            let step = f64::from((now.x - origin.x) / track.width()) * (soft_max - soft_min) * 0.1;
+            out = Some((from + step).clamp(min, max));
+        }
     }
     if resp.double_clicked() {
         out = pd.default.as_f64();

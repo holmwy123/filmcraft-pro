@@ -271,15 +271,15 @@ fn hdr_lumetri_controls_hsl_refine_and_comparison_view() {
     d.click("lumetri.section.Curves");
     assert!(!d.ids("lumetri.param.curves_hdr_range").is_empty());
     d.snapshot("color-lumetri-hdr", None);
+    // the sections are an accordion: opening Curves closed Basic Correction, so reopen it
+    d.click("lumetri.section.Basic Correction");
     // clicking on the HDR White slider sets it (an undoable engine edit)
     let r = d.element("lumetri.param.hdr_white").unwrap();
     d.ok("ui.click", json!({"x": r[0] + 112.0 + 4.0, "y": r[1] + r[3] / 2.0}));
     d.frames(3);
     let e = lumetri(&mut d, clip);
     assert_ne!(e["params"]["hdr_white"]["value"], json!("Float(1000.0)"), "{e}");
-    // HSL Secondary ▸ Refine (fold Basic Correction and Curves so the section is on screen)
-    d.click("lumetri.section.Curves");
-    d.click("lumetri.section.Basic Correction");
+    // HSL Secondary ▸ Refine (opening it closes the open section, so it is on screen)
     d.click("lumetri.section.HSL Secondary");
     for id in ["lumetri.param.hsl_denoise", "lumetri.param.hsl_blur"] {
         assert!(!d.ids(id).is_empty(), "{id} missing");
@@ -577,4 +577,32 @@ fn lumetri_index(d: &mut Driver, clip: u64) -> usize {
     let items = seq["video"][0]["items"].as_array().unwrap().clone();
     let it = items.into_iter().find(|i| i["clip"] == clip).unwrap();
     it["effects"].as_array().unwrap().iter().position(|e| e["effect"] == "lumetri").unwrap()
+}
+
+/// A slider's knob drags fine (a tenth of the distance the pointer moves along the track), while
+/// a click on the track still jumps there.
+#[test]
+fn dragging_a_slider_knob_moves_the_value_slowly() {
+    let mut d = Driver::demo();
+    d.ok("ui.set", json!({"workspace": "Color"}));
+    d.frames(3);
+    let clip = select_first_clip(&mut d);
+    d.exec("effects.apply", json!({"clips": [clip], "effect": "lumetri"}));
+    d.ok("ui.set", json!({"focused": "LumetriColor"}));
+    d.frames(4);
+    let value = |d: &mut Driver| -> f64 {
+        let e = lumetri(d, clip);
+        e["params"]["exposure"]["value"].as_str().and_then(|s| s.trim_start_matches("Float(").trim_end_matches(')').parse().ok()).unwrap_or(0.0)
+    };
+    let r = d.element("lumetri.param.exposure").unwrap_or_else(|| panic!("the Exposure slider: {:?}", d.ids("lumetri.")));
+    // the track runs from 112 px into the row to 58 px before its end
+    let width = f64::from(r[2]) - 112.0 - 58.0;
+    let (x, y) = (f64::from(r[0]) + 112.0 + width / 2.0, f64::from(r[1] + r[3] / 2.0));
+    let before = value(&mut d);
+    d.ok("ui.drag", json!({"from": {"x": x, "y": y}, "to": {"x": x + 40.0, "y": y}, "steps": 8}));
+    d.frames(3);
+    let moved = (value(&mut d) - before).abs();
+    // exposure's soft range is about 10 stops: a 40 px drag of an absolute knob would move it
+    // by 40 / width * range
+    assert!(moved > 0.0 && moved < 40.0 / width * 10.0 * 0.5, "moved {moved}: {}", lumetri(&mut d, clip)["params"]["exposure"]);
 }
