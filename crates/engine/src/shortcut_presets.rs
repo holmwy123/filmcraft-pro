@@ -40,7 +40,8 @@ pub const PREMIERE: &[Entry] = &[
     ("tool.slide", "U", ""),
     ("tool.pen", "P", ""),
     ("tool.hand", "H", ""),
-    ("tool.zoom", "Z", ""),
+    // FilmCraft Pro: Z cuts at the playhead (Add Edit); the Zoom tool, which nobody reaches for, has no key.
+    ("sequence.addEdit", "Z", ""),
     ("tool.type", "T", ""),
     // Multi-camera
     ("multicam.selectCamera1", "1", ""),

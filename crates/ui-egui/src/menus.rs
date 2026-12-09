@@ -160,7 +160,7 @@ pub const UI_COMMANDS: &[UiCommand] = &[
     uic!("tool.slide", "Slide Tool", [], Some("U")),
     uic!("tool.pen", "Pen Tool", [], Some("P")),
     uic!("tool.hand", "Hand Tool", [], Some("H")),
-    uic!("tool.zoom", "Zoom Tool", [], Some("Z")),
+    uic!("tool.zoom", "Zoom Tool", [], None),
     uic!("tool.type", "Type Tool", [], Some("T")),
     uic!("tool.verticalType", "Vertical Type Tool", [], None),
     uic!("mode.import", "Import", [], None),

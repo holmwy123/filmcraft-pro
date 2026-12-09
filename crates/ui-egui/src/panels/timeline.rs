@@ -336,11 +336,14 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
         rows.push(Row { track: tr.id, kind: TrackKind::Video, index: i, rect, lane: false });
     }
     let na = seq.audio_tracks.len();
-    let max_as = (na as f32 * ah - audio_area.height()).max(0.0);
+    // FilmCraft Pro: Audio 1, the main audio track, is taller so its waveform reads better
+    let a1_extra = ah * 0.4;
+    let max_as = (na as f32 * ah + if na > 0 { a1_extra } else { 0.0 } - audio_area.height()).max(0.0);
     app.ui.timeline.a_scroll = app.ui.timeline.a_scroll.clamp(0.0, max_as);
     for (i, tr) in seq.audio_tracks.iter().enumerate() {
-        let top = audio_area.min.y + i as f32 * ah - app.ui.timeline.a_scroll;
-        let rect = Rect::from_min_max(pos2(content.min.x, top), pos2(content.max.x, top + ah));
+        let top = audio_area.min.y + i as f32 * ah + if i > 0 { a1_extra } else { 0.0 } - app.ui.timeline.a_scroll;
+        let height = if i == 0 { ah + a1_extra } else { ah };
+        let rect = Rect::from_min_max(pos2(content.min.x, top), pos2(content.max.x, top + height));
         rows.push(Row { track: tr.id, kind: TrackKind::Audio, index: i, rect, lane: app.ui.timeline.track_lanes.contains_key(&tr.id.0) });
     }
     let (v_scroll, a_scroll) = (app.ui.timeline.v_scroll, app.ui.timeline.a_scroll);

@@ -1622,14 +1622,30 @@ pub(crate) fn graph_rows(
                 k.interp = leg_interp(k.interp, side > 0.0);
             }
         }
+        // a keyframe dragged sideways in the rows above is already at its new time
+        let moves: Vec<i64> = live
+            .keyframes
+            .iter()
+            .map(|k| {
+                let d = keys.pending_delta(&KeyframeRef { clip: clip.0, effect: idx, param: pd.id.to_string(), mask, time: k.time }).0;
+                ((if it.reverse { -d } else { d }) as f64 * speed).round() as i64
+            })
+            .collect();
+        for (k, m) in live.keyframes.iter_mut().zip(moves) {
+            k.time = Tick(k.time.0 + m);
+        }
+        live.keyframes.sort_by_key(|k| k.time);
         live
     };
     let (param_now, param) = (param, &live);
     let n = (lane.width() / 2.0).max(8.0) as usize;
     let vals: Vec<Vec<f64>> = (0..=n).map(|i| graph_components(&param.value_at(to_media(i as f64 / n as f64)))).collect();
     let curves = graph_components(&param.value).len();
-    let at_keys: Vec<Vec<f64>> = param.keyframes.iter().map(|k| graph_components(&k.value)).collect();
-    let (mut lo, mut hi) = vals.iter().chain(&at_keys).flatten().filter(|v| v.is_finite()).fold((f64::MAX, f64::MIN), |(a, b), v| (a.min(*v), b.max(*v)));
+    // The range follows the keyframes as they were before a drag in progress, so the graph does
+    // not rescale under the pointer: the dragged keyframe stays where the pointer holds it.
+    let range_vals: Vec<Vec<f64>> = (0..=n).map(|i| graph_components(&param_now.value_at(to_media(i as f64 / n as f64)))).collect();
+    let at_keys: Vec<Vec<f64>> = param_now.keyframes.iter().map(|k| graph_components(&k.value)).collect();
+    let (mut lo, mut hi) = range_vals.iter().chain(&at_keys).flatten().filter(|v| v.is_finite()).fold((f64::MAX, f64::MIN), |(a, b), v| (a.min(*v), b.max(*v)));
     if lo > hi {
         (lo, hi) = (0.0, 0.0);
     }
@@ -1660,14 +1676,28 @@ pub(crate) fn graph_rows(
     // the lock toggle, at the top right of the value graph
     {
         let locked = graph_values_locked(ui.ctx());
-        let r = Rect::from_min_size(pos2(vr.max.x - 62.0, area.min.y + 18.0), vec2(56.0, 16.0));
+        let r = Rect::from_min_size(pos2(vr.max.x - 26.0, area.min.y + 18.0), vec2(18.0, 18.0));
         let resp = ui.interact(r, egui::Id::unique(("kfg-lock", clip.0, idx, mask, pd.id)), Sense::click());
-        let label = if locked { tl!("Values locked") } else { tl!("Values free") };
         let rp = ui.painter();
-        rp.rect_stroke(r, 2.0, Stroke::new(1.0, if locked { t.accent } else { t.text_dim }), egui::StrokeKind::Inside);
-        rp.text(r.center(), Align2::CENTER_CENTER, label, Tokens::ui(9.0), if locked { t.accent } else { t.text_dim });
+        if resp.hovered() {
+            rp.rect_filled(r, 3.0, t.hover);
+        }
+        // a small padlock: closed while the values are locked, with its shackle lifted when free
+        let col = if locked { t.accent } else { t.text_dim };
+        let body = Rect::from_center_size(r.center() + vec2(0.0, 2.5), vec2(10.0, 7.0));
+        rp.rect_filled(body, 1.5, col);
+        let (l, rr, top) = (body.min.x + 2.0, body.max.x - 2.0, body.min.y - 4.0);
+        let lift = if locked { 0.0 } else { 2.5 };
+        let shackle = Stroke::new(1.4, col);
+        rp.line_segment([pos2(l, body.min.y - lift), pos2(l, top - lift)], shackle);
+        rp.line_segment([pos2(l, top - lift), pos2(rr, top - lift)], shackle);
+        rp.line_segment([pos2(rr, top - lift), pos2(rr, if locked { body.min.y } else { body.min.y - 2.0 })], shackle);
         app.auto.add(&format!("effectControls.{}.graph.lock", pd.id), r, "Lock keyframe values");
-        let resp = resp.on_hover_text(tl!("Keep keyframe values fixed while you drag handles. Click to let keyframes move up and down."));
+        let resp = resp.on_hover_text(if locked {
+            tl!("Keyframe values locked: click to move them up and down")
+        } else {
+            tl!("Keyframe values free: click to lock them")
+        });
         if resp.clicked() {
             ui.ctx().data_mut(|d| d.insert_temp(egui::Id::unique("fc-graph-values-locked"), !locked));
         }
@@ -1839,7 +1869,10 @@ fn draw_graph_keyframes(
     // keyframes + handles
     let ks = &param.keyframes;
     for (i, k) in ks.iter().enumerate() {
-        let f = to_f(k.time);
+        let pend = |t: Tick, keys: &Interaction| {
+            keys.pending_delta(&KeyframeRef { clip: clip.0, effect: idx, param: pd.id.to_string(), mask, time: t }).0 as f32 / it.duration.0.max(1) as f32
+        };
+        let f = to_f(k.time) + pend(k.time, keys);
         if !(-0.01..=1.01).contains(&f) {
             continue;
         }
@@ -1874,7 +1907,7 @@ fn draw_graph_keyframes(
             let (eases_out, eases_in) = (ci == 0 && eases_out, ci == 0 && eases_in);
             for (side, on, nb) in [(1.0f32, eases_out, ks.get(i + 1)), (-1.0f32, eases_in && i > 0, if i > 0 { ks.get(i - 1) } else { None })] {
                 let (true, Some(nb)) = (on, nb) else { continue };
-                let seg = (x_of(to_f(nb.time)) - c.x).abs();
+                let seg = (x_of(to_f(nb.time) + pend(nb.time, keys)) - c.x).abs();
                 let infl = if side > 0.0 { k.out_influence } else { k.in_influence } as f32;
                 let hid = id.with(if side > 0.0 { "out" } else { "in" });
                 let hdx: f32 = ui.data(|d| d.get_temp(hid)).unwrap_or(0.0);
@@ -1884,7 +1917,7 @@ fn draw_graph_keyframes(
                 let kp = pos2(c.x, varea.center().y);
                 let hp = pos2(hx, kp.y);
                 p.line_segment([kp, hp], Stroke::new(1.5, t.accent));
-                p.circle_stroke(hp, 3.5, Stroke::new(1.2, t.accent));
+                p.circle_filled(hp, 2.0, t.accent);
                 let hr = ui.interact(Rect::from_center_size(hp, vec2(10.0, 10.0)), hid.with("h"), Sense::drag());
                 let cancelled = graph_drag_cancelled(ui, &hr);
                 if hr.dragged_by(egui::PointerButton::Primary) && !cancelled {
@@ -2219,11 +2252,11 @@ mod graph_drag_tests {
                 run(&mut self.app, ui.ctx(), actions);
             });
             out.textures_delta.clear();
-            // the keyframe is a 7 x 7 square; its influence handle a ring of radius 3.5
+            // the keyframe is a 7 x 7 square; its influence handle a dot of radius 2
             fn first_marker(shape: &egui::Shape, square: bool) -> Option<Pos2> {
                 match shape {
                     egui::Shape::Rect(r) if square && r.rect.size() == vec2(7.0, 7.0) => Some(r.rect.center()),
-                    egui::Shape::Circle(c) if !square && c.radius == 3.5 => Some(c.center),
+                    egui::Shape::Circle(c) if !square && c.radius == 2.0 => Some(c.center),
                     egui::Shape::Vec(shapes) => shapes.iter().find_map(|shape| first_marker(shape, square)),
                     _ => None,
                 }

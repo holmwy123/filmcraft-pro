@@ -516,6 +516,8 @@ pub struct CpalScrubOut {
 
 enum ScrubCmd {
     Play(Fill),
+    /// The stream is in use: restart its idle timer.
+    Touch,
     Stop,
     /// Close the stream now and say so: playback opens its own next.
     Release(Sender<()>),
@@ -559,6 +561,9 @@ impl ScrubOut for CpalScrubOut {
     }
     fn stop(&mut self) {
         self.send(ScrubCmd::Stop);
+    }
+    fn keep_alive(&mut self) {
+        self.send(ScrubCmd::Touch);
     }
     fn release(&mut self) {
         let (ack, done) = channel();
@@ -614,7 +619,7 @@ fn run_scrub<S>(
                 },
             },
             // the grain and the UI's linger are over; the idle timeout above closes the stream
-            ScrubCmd::Stop => {}
+            ScrubCmd::Stop | ScrubCmd::Touch => {}
             ScrubCmd::Release(ack) => {
                 stream = None;
                 slot = None;

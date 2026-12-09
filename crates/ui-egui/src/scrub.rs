@@ -22,6 +22,8 @@ use crate::FilmcraftApp;
 pub const GRAIN_S: f64 = 0.08;
 /// Fade in / out at the grain's ends, so it doesn't click.
 const RAMP_S: f64 = 0.004;
+/// How long the end of the grain a move interrupts keeps playing, fading out under the new one.
+const CROSSFADE_S: f64 = 0.012;
 /// How long the stream stays open after the last move once the button is up.
 const LINGER_S: f64 = 0.25;
 
@@ -38,6 +40,10 @@ pub trait ScrubOut {
     fn play(&mut self, fill: Box<dyn FnMut(&mut [f32], usize) + Send>);
     /// The device may be given back; the output closes when its own linger ends.
     fn stop(&mut self);
+    /// A grain was aimed at the already open stream: the output is still in use, so its idle
+    /// timer starts again. Without this a scrub that goes on for longer than that timer lost its
+    /// sound midway.
+    fn keep_alive(&mut self) {}
     /// Give the device back now: playback is about to open its own stream, and a device that
     /// takes one stream at a time (a raw ALSA `hw:` device, an exclusive-mode output) must be
     /// free by then. May wait briefly for the stream to close.
@@ -54,6 +60,11 @@ struct Grain {
     cursor: i64,
     left: i64,
     total: i64,
+    /// The end of the grain this one replaced, still playing out while it fades away: the new grain
+    /// fades in over the same stretch, so a move cross-fades instead of cutting (that cut popped).
+    tail_cursor: i64,
+    tail_left: i64,
+    tail_total: i64,
 }
 
 #[derive(Default)]
@@ -106,7 +117,7 @@ impl FilmcraftApp {
         if on && down && prev.is_some_and(|p| p != ph) {
             self.scrub_grain(ph, now);
         }
-        if self.scrub.open && (!on || (!down && now - self.scrub.last_move >= LINGER_S)) {
+        if self.scrub.open && (!on || now - self.scrub.last_move >= LINGER_S) {
             if let Some(out) = self.scrub_out.as_mut() {
                 out.stop();
             } else if let Some(a) = self.audio.as_mut() {
@@ -130,10 +141,15 @@ impl FilmcraftApp {
         let total = ((GRAIN_S * sr as f64) as i64).max(1);
         {
             let mut g = self.scrub.grain.lock().unwrap_or_else(PoisonError::into_inner);
-            *g = Grain { cursor: at.to_units_floor(sr as i64), left: total, total };
+            let ramp = (((CROSSFADE_S * sr as f64) as i64).max(1)).min(total / 2);
+            let tail_left = g.left.clamp(0, ramp);
+            *g = Grain { cursor: at.to_units_floor(sr as i64), left: total, total, tail_cursor: g.cursor, tail_left, tail_total: ramp };
         }
         self.scrub.last_move = now;
         if self.scrub.open {
+            if let Some(out) = self.scrub_out.as_mut() {
+                out.keep_alive();
+            }
             return;
         }
         let mix = crate::playback_mix(&self.session, seq_id, sr);
@@ -157,13 +173,16 @@ fn grain_fill(mut mix: impl FnMut(i64, &mut [f32], usize) + Send + 'static, grai
     Box::new(move |buf: &mut [f32], ch: usize| {
         let ch = ch.max(1);
         let n = (buf.len() / ch) as i64;
-        let (g, take) = {
+        let (g, take, tail, tail_take) = {
             let mut g = grain.lock().unwrap_or_else(PoisonError::into_inner);
             let now = *g;
             let take = g.left.clamp(0, n);
             g.cursor = g.cursor.saturating_add(take);
             g.left -= take;
-            (now, take)
+            let tail_take = g.tail_left.clamp(0, n);
+            g.tail_cursor = g.tail_cursor.saturating_add(tail_take);
+            g.tail_left -= tail_take;
+            (now, take, (now.tail_cursor, now.tail_left, now.tail_total), tail_take)
         };
         buf.fill(0.0);
         let Some(part) = buf.get_mut(..(take as usize).saturating_mul(ch)) else { return };
@@ -174,8 +193,20 @@ fn grain_fill(mut mix: impl FnMut(i64, &mut [f32], usize) + Send + 'static, grai
         let done = g.total - g.left;
         for (i, frame) in part.chunks_mut(ch).enumerate() {
             let pos = done + i as i64;
-            let gain = (pos.min(g.total - 1 - pos) as f32 / ramp as f32).clamp(0.0, 1.0);
+            // in over the cross-fade when a grain replaced another, over the short ramp otherwise
+            let fade_in = if g.tail_total > 0 { g.tail_total } else { ramp };
+            let gain = (pos.min(g.total - 1 - pos) as f32 / fade_in as f32).clamp(0.0, 1.0);
             frame.iter_mut().for_each(|s| *s *= gain);
+        }
+        if tail_take > 0 && tail.2 > 0 {
+            let Some(tail_part) = buf.get_mut(..(tail_take as usize).saturating_mul(ch)) else { return };
+            let mut old = vec![0.0f32; tail_part.len()];
+            mix(tail.0, &mut old, ch);
+            let started = tail.2 - tail.1;
+            for (i, (frame, o)) in tail_part.chunks_mut(ch).zip(old.chunks(ch)).enumerate() {
+                let gain = 1.0 - ((started + i as i64) as f32 / tail.2 as f32).clamp(0.0, 1.0);
+                frame.iter_mut().zip(o).for_each(|(s, o)| *s += o * gain);
+            }
         }
     })
 }
@@ -192,7 +223,7 @@ mod tests {
 
     #[test]
     fn a_grain_plays_once_from_its_cursor_then_silence() {
-        let grain = Arc::new(Mutex::new(Grain { cursor: 1000, left: 300, total: 300 }));
+        let grain = Arc::new(Mutex::new(Grain { cursor: 1000, left: 300, total: 300, ..Grain::default() }));
         let starts = Arc::new(Mutex::new(Vec::new()));
         let seen = starts.clone();
         let mix = move |c: i64, b: &mut [f32], _: usize| {
@@ -210,7 +241,7 @@ mod tests {
         assert!(b[44 * 2..].iter().all(|s| *s == 0.0), "then silence");
         assert!(c.iter().all(|s| *s == 0.0));
         // a new move re-aims it
-        *grain.lock().unwrap() = Grain { cursor: 5000, left: 300, total: 300 };
+        *grain.lock().unwrap() = Grain { cursor: 5000, left: 300, total: 300, ..Grain::default() };
         run(&mut fill, 256);
         assert_eq!(starts.lock().unwrap().last(), Some(&5000));
     }
@@ -299,6 +330,23 @@ mod tests {
         assert!(app.scrub_tick(0.05, false), "lingers briefly after release");
         assert!(!app.scrub_tick(0.05 + LINGER_S, false), "then closes");
         assert!(fill.lock().unwrap().is_none());
+    }
+
+    /// A scrub that pauses with the button held (the output may have timed itself out meanwhile)
+    /// gives the stream up, and the next move opens it again and is heard.
+    #[test]
+    fn scrubbing_is_heard_again_after_a_pause_with_the_button_held() {
+        let (mut app, fill) = app(true);
+        let rate = app.session.sequence_rate();
+        app.session.set_playhead(rate.tick_of(48));
+        app.scrub_tick(0.0, true);
+        app.session.set_playhead(rate.tick_of(60));
+        assert!(app.scrub_tick(0.02, true));
+        assert!(loudness(&fill) > 0.0);
+        assert!(!app.scrub_tick(0.02 + LINGER_S + 0.01, true), "a held, still mouse lets the stream go");
+        app.session.set_playhead(rate.tick_of(72));
+        assert!(app.scrub_tick(1.0, true), "the next move reopens it");
+        assert!(loudness(&fill) > 0.0, "and is heard");
     }
 
     /// Export's seek command feeds the same per-frame pointer scrub path as the monitors.

@@ -121,6 +121,15 @@ pub(crate) fn snap_scrub(tick: Tick, targets: &[Tick], pixels_per_tick: f64, fal
 impl Interaction {
     /// The timeline times of the keyframes drawn this frame, which a Shift scrub snaps to: a disabled row's keyframes too, which
     /// are drawn but can't be selected or dragged.
+    /// How far (timeline ticks) a keyframe drag in progress has taken `key` so far, for views that
+    /// show the move live, such as the graphs under the keyframe rows.
+    pub(crate) fn pending_delta(&self, key: &KeyframeRef) -> Tick {
+        match &self.state.gesture {
+            Some(Gesture::Group(group)) if group.keys.contains(key) => group.delta,
+            _ => Tick::ZERO,
+        }
+    }
+
     pub(crate) fn key_times(&self) -> &[Tick] {
         &self.drawn
     }
