@@ -36,16 +36,13 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
         return;
     };
     let mut bui = ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink2(vec2(12.0, 6.0))).id_salt("lumetri2"));
-    let Some(idx) = it.effects.iter().position(|e| e.effect == "lumetri") else {
-        bui.add_space(8.0);
-        bui.label(egui::RichText::new(tlf!("Master · {name}", name = it.name)).color(t.text_dim));
-        bui.add_space(8.0);
-        if bui.button(tl!("Add Color Grading to clip")).clicked() {
-            let _ = app.session.execute("effects.apply", json!({"clips": [clip.0], "effect": "lumetri"}));
-        }
+    // A clip starts with no color grading, yet the panel shows every adjustment at its default: the
+    // first change adds the effect (see `ensure_effect`), so there is no button to press first.
+    let found = it.effects.iter().position(|e| e.effect == "lumetri");
+    let Some(e) = found.map(|i| it.effects[i].clone()).or_else(|| filmcraft_project::find_effect("lumetri").map(|d| d.instance())) else {
         return;
     };
-    let e = it.effects[idx].clone();
+    let idx = found.unwrap_or(it.effects.len());
     // HDR mode: the sequence's working space is Rec. 2100 PQ or HLG
     let hdr = app.session.active_sequence().is_some_and(|q| q.settings.color.working.is_hdr());
     let mut auto_rows: Vec<(String, Rect, &'static str)> = Vec::new();
@@ -57,7 +54,7 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
     bui.horizontal(|ui| {
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let fx = ui.add(egui::Button::new(egui::RichText::new("fx").italics().color(if e.enabled { t.text } else { t.text_faint })).frame(false));
-            if fx.clicked() {
+            if fx.clicked() && found.is_some() {
                 let _ = app.session.execute("effects.toggleEnabled", json!({"clip": clip.0, "index": idx}));
             }
             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
@@ -242,6 +239,14 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
             app.auto.add(&id, r, label);
         }
     }
+    // The first change to an ungraded clip adds the effect, then lands on it.
+    let changed = !actions.is_empty() || !sections.is_empty() || lut_actions.iter().any(|(cmd, p)| *cmd != "view.display" && p.get("browse").is_none());
+    if found.is_none() && changed {
+        match ensure_effect(app, clip) {
+            Some(new_idx) => actions.iter_mut().for_each(|a| a["effect"] = json!(new_idx)),
+            None => return,
+        }
+    }
     // a dragged value is one undo step, as in Effect Controls
     crate::panels::effect_controls::run(app, ui.ctx(), actions.into_iter().map(|a| ("effects.setParam".to_string(), a)).collect());
     for sec in sections {
@@ -273,6 +278,18 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
             app.ui.status = err.to_string();
         }
     }
+}
+
+/// Add the Color Grading effect to `clip` and give its index, so the first adjustment of an ungraded
+/// clip works as if the effect had been there all along.
+fn ensure_effect(app: &mut FilmcraftApp, clip: ClipId) -> Option<usize> {
+    if let Err(err) = app.session.execute("effects.apply", json!({"clips": [clip.0], "effect": "lumetri"})) {
+        app.ui.status = err.to_string();
+        return None;
+    }
+    let seq = app.session.active_sequence()?;
+    let (_, item) = seq.find_item(clip)?;
+    item.effects.iter().position(|e| e.effect == "lumetri")
 }
 
 fn open_section(

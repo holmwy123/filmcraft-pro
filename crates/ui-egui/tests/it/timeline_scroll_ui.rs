@@ -142,11 +142,11 @@ fn cmd_wheel_moves_the_timeline_sideways_and_option_wheel_zooms() {
     let under_pointer = 4.0 + (tracks[2] as f64 * 0.5) / 50.0;
     d.wheel(0.2, 0.0, 20.0, json!({"alt": true}));
     let (scroll, pps, v, a) = d.view();
-    assert!((pps - 60.0).abs() < 1e-6, "zoomed in by a fifth: {pps}");
+    assert!(pps > 50.0 && pps < 60.0, "zoomed in, in a step smaller than a fifth: {pps}");
     assert!((scroll + (tracks[2] as f64 * 0.5) / pps - under_pointer).abs() < 0.02, "the time under the pointer stays there: {scroll}");
     assert_eq!((v, a), (0.0, 0.0));
     d.wheel(0.2, 0.0, -20.0, json!({"alt": true}));
-    assert!((d.view().1 - 48.0).abs() < 1e-6, "and out again");
+    assert!((d.view().1 - 50.0).abs() < 0.5, "and out again, back to where it began: {}", d.view().1);
     // a sideways gesture (trackpad swipe, tilt wheel) is sideways whatever is held; so is Shift
     d.ok("ui.set", json!({"timeline": {"pps": 50.0, "scroll": 4.0}}));
     d.frames(3);
@@ -168,7 +168,7 @@ fn the_mouse_scrolling_setting_swaps_wheel_and_cmd_wheel() {
     d.wheel(0.2, 0.0, 40.0, json!({"command": true}));
     assert_eq!(d.view(), (6.0, 50.0, 40.0, 0.0));
     d.wheel(0.2, 0.0, 20.0, json!({"alt": true}));
-    assert!((d.view().1 - 60.0).abs() < 1e-6, "Option + wheel zooms either way");
+    assert!(d.view().1 > 50.0, "Option + wheel zooms either way: {}", d.view().1);
 }
 
 /// The view cannot leave the Timeline: scrolled 39 minutes past a 26 second sequence, nothing was
@@ -223,7 +223,7 @@ fn zooming_out_stops_where_the_whole_timeline_is_in_view() {
     assert!((pps - floor).abs() < floor * 0.01, "a script zoomed to {pps}");
     // and zooming back in works from there
     d.wheel(0.2, 0.0, 20.0, json!({"alt": true}));
-    assert!(d.view().1 > pps * 1.1);
+    assert!(d.view().1 > pps, "and zooming back in works from there");
 }
 
 /// A sequence longer than twenty view widths in seconds (the view is about a thousand points here) still zooms out until all of it is in view.

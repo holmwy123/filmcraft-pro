@@ -672,6 +672,37 @@ pub(super) fn next_n_chars(s: &str, mut i: usize, n: usize) -> usize {
     i
 }
 
+/// What kind of character `c` is for a double click: a word's letters and digits, spaces, or
+/// punctuation. A double click selects the run of one kind around the pointer.
+fn char_kind(c: char) -> u8 {
+    if c.is_alphanumeric() || c == '_' {
+        0
+    } else if c.is_whitespace() {
+        1
+    } else {
+        2
+    }
+}
+
+/// The word (or run of spaces or punctuation) around byte offset `i`: the one the character at `i`
+/// belongs to, or the one before it at the end of the text.
+pub(super) fn word_bounds(s: &str, i: usize) -> (usize, usize) {
+    let i = char_boundary_floor(s, i.min(s.len()));
+    let Some(c) = s[i..].chars().next().or_else(|| s[..i].chars().next_back()) else { return (0, 0) };
+    let kind = char_kind(c);
+    let start = s[..i].char_indices().rev().take_while(|(_, c)| char_kind(*c) == kind).last().map_or(i, |(b, _)| b);
+    let end = s[i..].char_indices().find(|(_, c)| char_kind(*c) != kind).map_or(s.len(), |(b, _)| i + b);
+    (start, end.max(i))
+}
+
+/// The line (paragraph) around byte offset `i`, without its line break: what a triple click selects.
+pub(super) fn line_bounds(s: &str, i: usize) -> (usize, usize) {
+    let i = char_boundary_floor(s, i.min(s.len()));
+    let start = s[..i].rfind('\n').map_or(0, |b| b + 1);
+    let end = s[i..].find('\n').map_or(s.len(), |b| i + b);
+    (start, end)
+}
+
 fn word_left(s: &str, i: usize) -> usize {
     let mut j = i;
     let b: Vec<(usize, char)> = s[..i].char_indices().collect();
@@ -697,4 +728,30 @@ fn word_right(s: &str, i: usize) -> usize {
         it.next();
     }
     it.peek().map_or(s.len(), |(b, _)| i + b)
+}
+
+#[cfg(test)]
+mod selection_tests {
+    use super::{line_bounds, word_bounds};
+
+    #[test]
+    fn a_double_click_selects_the_word_under_the_pointer() {
+        let s = "Night Drive, 2026";
+        assert_eq!(word_bounds(s, 2), (0, 5), "inside a word");
+        assert_eq!(word_bounds(s, 0), (0, 5), "at its start");
+        assert_eq!(word_bounds(s, 6), (6, 11), "the next word");
+        assert_eq!(word_bounds(s, 5), (5, 6), "a space is its own run");
+        assert_eq!(word_bounds(s, s.len()), (13, 17), "past the end takes the last word");
+        assert_eq!(word_bounds("héllo wörld", 3), (0, 6), "multi-byte letters stay in their word");
+        assert_eq!(word_bounds("", 0), (0, 0));
+    }
+
+    #[test]
+    fn a_triple_click_selects_the_line() {
+        let s = "first line\nsecond one\nthird";
+        assert_eq!(line_bounds(s, 3), (0, 10));
+        assert_eq!(line_bounds(s, 14), (11, 21));
+        assert_eq!(line_bounds(s, s.len()), (22, 27));
+        assert_eq!(line_bounds("single", 2), (0, 6));
+    }
 }

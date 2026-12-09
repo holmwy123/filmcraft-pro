@@ -220,6 +220,7 @@ pub fn route(app: &mut FilmcraftApp, ctx: &egui::Context, id: &str, params: &Val
             let tv = &mut app.ui.timeline;
             let h = if id.contains("Video") { &mut tv.video_track_h } else { &mut tv.audio_track_h };
             *h = (*h + d).clamp(MIN_TRACK_H, MAX_TRACK_H);
+            tv.track_h.clear();
             Ok(json!({"videoTrackHeight": tv.video_track_h, "audioTrackHeight": tv.audio_track_h}))
         }
         "timeline.nextScreen" | "timeline.prevScreen" => {
@@ -352,6 +353,7 @@ fn play_range(app: &mut FilmcraftApp, preroll: bool) -> Result<Value, String> {
 
 fn all_heights(app: &mut FilmcraftApp, expand: bool) -> Value {
     let tv = &mut app.ui.timeline;
+    tv.track_h.clear();
     let target = if expand { 120.0 } else { MIN_TRACK_H };
     let at_target = tv.video_track_h == target && tv.audio_track_h == target;
     match (at_target, app.ui.keys.saved_heights) {

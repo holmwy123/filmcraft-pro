@@ -4,7 +4,7 @@ use super::handles::{
 };
 use super::ime::{current_graphics_ime_target, draw_preedit, graphics_ime_target, note_graphics_ime_editor, reconcile_gfx_edit};
 use super::layer_identity::{current_layer_text, current_layer_uid, layer_display_name_view};
-use super::text_edit::{char_boundary_floor, text_edit, text_of};
+use super::text_edit::{char_boundary_floor, line_bounds, text_edit, text_of, word_bounds};
 use super::{
     Affine, ClipId, Color32, FilmcraftApp, GfxEdit, ImeTarget, ItemKind, LayerView, Pos2, Rect, Sense, Stroke, StrokeKind, Tool, Value, Vec2, eval_layer, json,
     layer_indices, pos2, selected_graphic, text_layout, vec2,
@@ -531,7 +531,10 @@ fn click(
     actions: &mut Vec<(String, Value)>,
 ) {
     // ---- clicks
-    if graphics_tool && resp.clicked() && drag.is_none_or(|d| !matches!(d.kind, DragKind::TextSelect)) {
+    // the press that starts a text drag also ends in a click; a double or triple click is the exception:
+    // it selects a word or line instead of ending as a plain caret placement
+    let multi = resp.double_clicked() || resp.triple_clicked();
+    if graphics_tool && resp.clicked() && (multi || drag.is_none_or(|d| !matches!(d.kind, DragKind::TextSelect))) {
         let p = resp.interact_pointer_pos().unwrap_or(pic.center());
         let in_edit = edit_view.is_some_and(|v| v.hit(p));
         match tool {
@@ -546,6 +549,12 @@ fn click(
                     ed.caret = text_layout(tp).hit(x, y);
                     if !ui.input(|i| i.modifiers.shift) {
                         ed.anchor = ed.caret;
+                    }
+                    // a double click selects the word under the pointer, a triple click its line
+                    if resp.triple_clicked() {
+                        (ed.anchor, ed.caret) = line_bounds(&tp.text, ed.caret);
+                    } else if resp.double_clicked() {
+                        (ed.anchor, ed.caret) = word_bounds(&tp.text, ed.caret);
                     }
                     if previous_selection != (ed.caret, ed.anchor) {
                         app.invalidate_ime_composition();

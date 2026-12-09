@@ -55,7 +55,8 @@ impl Driver {
         let starts = Arc::new(AtomicUsize::new(0));
         let mut app = FilmcraftApp::new(session).with_control(rx);
         app.audio = Some(Box::new(Out { fill: fill.clone(), starts: starts.clone() }));
-        let harness = build(builder(), app);
+        // frames 1/60 s apart, as on a display: a held scrub stays open between moves
+        let harness = build(builder().with_step_dt(1.0 / 60.0), app);
         start(Driver { harness, tx, fill, starts })
     }
     fn element(&mut self, id: &str) -> Option<Value> {

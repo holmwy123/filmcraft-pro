@@ -57,6 +57,11 @@ impl Driver {
     }
 }
 
+/// The video track height a sequence shown for the first time starts with.
+fn default_track_h() -> f32 {
+    filmcraft_ui_egui::state::UiState::default().timeline.video_track_h
+}
+
 #[test]
 fn each_sequence_tab_keeps_its_own_zoom_scroll_and_track_heights() {
     let mut d = Driver::new();
@@ -67,7 +72,7 @@ fn each_sequence_tab_keeps_its_own_zoom_scroll_and_track_heights() {
     // a sequence shown for the first time is fitted, at the default track height
     let other = d.new_sequence("Other");
     let fitted = d.view();
-    assert!(fitted.0 != 333.0 && fitted.1 == 0.0 && fitted.2 == 60.0, "{fitted:?}");
+    assert!(fitted.0 != 333.0 && fitted.1 == 0.0 && fitted.2 == default_track_h(), "{fitted:?}");
     d.ok("ui.set", json!({"timeline": {"pps": 20.0, "scroll": 1.0, "videoTrackHeight": 30.0}}));
     d.frames(3);
     // back and forth by clicking the tabs: each comes back as it was left
@@ -205,7 +210,7 @@ fn a_reopened_project_shows_its_tabs_as_they_were_left() {
     e.exec("file.open", json!({"path": path}));
     e.frames(3);
     assert_eq!((e.open(), e.active()), (vec![other, main], other));
-    assert_eq!(e.view(), (15.0, 0.5, 60.0));
+    assert_eq!(e.view(), (15.0, 0.5, default_track_h()));
     e.click(&format!("timeline.tab.{main}"));
     assert_eq!(e.view(), (250.0, 2.0, 80.0));
     let _ = std::fs::remove_dir_all(&dir);

@@ -42,39 +42,52 @@ impl Driver {
     }
 }
 
-#[test]
-fn the_top_edge_of_the_highest_video_track_resizes_the_video_tracks() {
-    let mut d = Driver::demo();
-    let (top, _) = d.labels();
-    let (v0, a0) = d.heights();
-    // dragging the outer edge up makes the video tracks taller, as the line below it does
-    d.drag(&format!("timeline.track.{top}.resizeTop"), 0.5, -15.0);
-    let (v1, a1) = d.heights();
-    assert!(v1 > v0 + 5.0, "video tracks grow: {v0} -> {v1}");
-    assert_eq!(a1, a0, "audio tracks are left alone");
-    // and down makes them shorter again
-    d.drag(&format!("timeline.track.{top}.resizeTop"), 0.5, 15.0);
-    assert!(d.heights().0 < v1 - 5.0);
-    // the line below it still works the same way
-    let v2 = d.heights().0;
-    d.drag(&format!("timeline.track.{top}.resize"), 0.5, -15.0);
-    assert!(d.heights().0 > v2 + 5.0);
+impl Driver {
+    /// The height this track was resized to, if it was resized on its own.
+    fn own_height(&self, video: bool, from_end: bool) -> Option<f32> {
+        let seq = self.app().session.active_sequence().unwrap();
+        let tracks = if video { &seq.video_tracks } else { &seq.audio_tracks };
+        let track = if from_end { tracks.last() } else { tracks.first() }.unwrap();
+        self.app().ui.timeline.track_h.get(&track.id.0).copied()
+    }
+
+    /// How many tracks have a height of their own.
+    fn resized_tracks(&self) -> usize {
+        self.app().ui.timeline.track_h.len()
+    }
 }
 
 #[test]
-fn the_bottom_edge_of_the_last_audio_track_resizes_the_audio_tracks_from_either_side_of_the_line() {
+fn the_top_edge_of_the_highest_video_track_resizes_only_that_track() {
+    let mut d = Driver::demo();
+    let (top, _) = d.labels();
+    let (v0, a0) = d.heights();
+    // dragging the outer edge up makes that track taller
+    d.drag(&format!("timeline.track.{top}.resizeTop"), 0.5, -15.0);
+    let h1 = d.own_height(true, true).expect("the track has a height of its own");
+    assert!(h1 > v0 + 5.0, "the track grows: {v0} -> {h1}");
+    assert_eq!(d.resized_tracks(), 1, "the other tracks are left alone");
+    assert_eq!(d.heights(), (v0, a0), "the defaults for the other tracks are unchanged");
+    // and down makes it shorter again
+    d.drag(&format!("timeline.track.{top}.resizeTop"), 0.5, 15.0);
+    assert!(d.own_height(true, true).unwrap() < h1 - 5.0);
+}
+
+#[test]
+fn the_bottom_edge_of_the_last_audio_track_resizes_only_that_track_from_either_side_of_the_line() {
     let mut d = Driver::demo();
     let (_, last) = d.labels();
     let id = format!("timeline.track.{last}.resize");
     let (v0, a0) = d.heights();
     // from just past the line, in the empty space below the last track
     d.drag(&id, 0.9, 15.0);
-    let (v1, a1) = d.heights();
-    assert!(a1 > a0 + 5.0, "audio tracks grow: {a0} -> {a1}");
-    assert_eq!(v1, v0, "video tracks are left alone");
+    let h1 = d.own_height(false, true).expect("the track has a height of its own");
+    assert!(h1 > a0 + 5.0, "the track grows: {a0} -> {h1}");
+    assert_eq!(d.resized_tracks(), 1, "the other tracks are left alone");
+    assert_eq!(d.heights(), (v0, a0));
     // and from just inside it
     d.drag(&id, 0.1, -15.0);
-    assert!(d.heights().1 < a1 - 5.0);
+    assert!(d.own_height(false, true).unwrap() < h1 - 5.0);
 }
 
 /// Every shape drawn this frame, flattened.

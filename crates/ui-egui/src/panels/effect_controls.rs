@@ -462,7 +462,7 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
                 if crate::panels::audio_fx_editor::has_editor(&e.effect) {
                     custom_setup_row(app, bui, body, &lane, clip, idx, &e.effect);
                 }
-                for pd in &def.params {
+                for pd in def.params.iter().filter(|pd| !edited_in_properties(e, pd)) {
                     let mut rows = |bui: &mut egui::Ui| {
                         param_row(app, bui, body, clip, idx, e, None, pd, mt_now, &mut actions, &lane, &lx, it, &mut keys);
                         if app.ui.expanded_fx.contains(&graph_key(clip, idx, pd.id))
@@ -1183,6 +1183,11 @@ fn keyframe_menu(
             }
         }
     }
+}
+
+/// A text layer's font and paragraph settings are edited in Properties, so Effect Controls skips them.
+fn edited_in_properties(e: &EffectInstance, pd: &filmcraft_project::ParamDef) -> bool {
+    e.effect == filmcraft_project::graphic::TEXT_LAYER && pd.group == Some("Text")
 }
 
 /// Color Grading panel: edits (or adds) the Color Grading effect on the selected clip, grouped by section.
@@ -2608,6 +2613,8 @@ mod uniform_scale_tests {
         let mut app = FilmcraftApp::new(s);
         let ctx = egui::Context::default();
         crate::theme::install(&ctx, &app.tokens);
+        // the graphs keep values locked by default: unlock them, so Uniform Scale is what decides
+        ctx.data_mut(|d| d.insert_temp(egui::Id::unique("fc-graph-values-locked"), false));
         let rect = Rect::from_min_size(pos2(0.0, 0.0), vec2(900.0, 1600.0));
         let mut time = 0.0;
         let mut frame = |app: &mut FilmcraftApp, events: Vec<egui::Event>| {
@@ -2672,6 +2679,8 @@ mod uniform_scale_tests {
         app.ui.expanded_fx.push(graph_key(clip, idx, "scale_width"));
         let ctx = egui::Context::default();
         crate::theme::install(&ctx, &app.tokens);
+        // the graphs keep values locked by default: unlock them, so Uniform Scale is what decides
+        ctx.data_mut(|d| d.insert_temp(egui::Id::unique("fc-graph-values-locked"), false));
         let rect = Rect::from_min_size(pos2(0.0, 0.0), vec2(900.0, 1600.0));
         let mut time = 0.0;
         let mut frame = |app: &mut FilmcraftApp, events: Vec<egui::Event>| {

@@ -60,6 +60,24 @@ fn lumetri_lut_menus_and_section_switches() {
 }
 
 #[test]
+fn an_ungraded_clip_shows_the_adjustments_and_the_first_change_adds_the_effect() {
+    let mut d = Driver::demo();
+    d.ok("ui.set", json!({"workspace": "Color"}));
+    d.frames(3);
+    let clip = select_first_clip(&mut d);
+    d.frames(3);
+    assert!(lumetri(&mut d, clip).is_null(), "a clip starts without color grading");
+    // the adjustments are there to use at once: no "add" button first
+    let ids = d.ids("lumetri.");
+    assert!(ids.iter().any(|i| i == "lumetri.switch.Basic Correction"), "{ids:?}");
+    // the first change adds the effect and lands on it
+    d.click("lumetri.switch.Basic Correction");
+    let e = lumetri(&mut d, clip);
+    assert!(!e.is_null(), "changing a section added the effect");
+    assert_eq!(e["params"]["basic_on"]["value"], json!("Bool(false)"), "{e}");
+}
+
+#[test]
 fn effect_controls_lut_rows_pick_a_lut() {
     // #1123: Input LUT / Look LUT in Effect Controls were a read-only label
     let mut d = Driver::demo();

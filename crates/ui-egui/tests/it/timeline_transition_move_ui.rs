@@ -36,6 +36,8 @@ pub(super) fn zoomed(app: FilmcraftApp) -> Harness<'static, FilmcraftApp> {
     h.state_mut().ui.timeline.pps = 60.0;
     h.state_mut().ui.timeline.target_pps = 60.0;
     h.state_mut().ui.timeline.fit_pending = false;
+    // tall video tracks: a transition's band starts 17 px into a row only from 50 px up
+    h.state_mut().ui.timeline.video_track_h = 60.0;
     step(&mut h);
     h
 }

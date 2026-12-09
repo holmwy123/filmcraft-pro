@@ -330,20 +330,25 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
     let ah = app.ui.timeline.audio_track_h;
     let mut rows = Vec::new();
     let nv = seq.video_tracks.len();
-    let (video_tops, max_vs) = video_row_tops(video_area, nv, vh, &mut app.ui.timeline.v_scroll);
-    for ((i, tr), top) in seq.video_tracks.iter().enumerate().zip(video_tops) {
-        let rect = Rect::from_min_max(pos2(content.min.x, top), pos2(content.max.x, top + vh));
+    let video_hs: Vec<f32> = seq.video_tracks.iter().map(|tr| app.ui.timeline.track_h.get(&tr.id.0).copied().unwrap_or(vh)).collect();
+    let (video_tops, max_vs) = video_row_tops(video_area, &video_hs, vh, &mut app.ui.timeline.v_scroll);
+    for (((i, tr), top), h) in seq.video_tracks.iter().enumerate().zip(video_tops).zip(&video_hs) {
+        let rect = Rect::from_min_max(pos2(content.min.x, top), pos2(content.max.x, top + h));
         rows.push(Row { track: tr.id, kind: TrackKind::Video, index: i, rect, lane: false });
     }
-    let na = seq.audio_tracks.len();
     // FilmCraft Pro: Audio 1, the main audio track, is taller so its waveform reads better
-    let a1_extra = ah * 0.4;
-    let max_as = (na as f32 * ah + if na > 0 { a1_extra } else { 0.0 } - audio_area.height()).max(0.0);
+    let audio_hs: Vec<f32> = seq
+        .audio_tracks
+        .iter()
+        .enumerate()
+        .map(|(i, tr)| app.ui.timeline.track_h.get(&tr.id.0).copied().unwrap_or(if i == 0 { ah * 1.4 } else { ah }))
+        .collect();
+    let max_as = (audio_hs.iter().sum::<f32>() - audio_area.height()).max(0.0);
     app.ui.timeline.a_scroll = app.ui.timeline.a_scroll.clamp(0.0, max_as);
-    for (i, tr) in seq.audio_tracks.iter().enumerate() {
-        let top = audio_area.min.y + i as f32 * ah + if i > 0 { a1_extra } else { 0.0 } - app.ui.timeline.a_scroll;
-        let height = if i == 0 { ah + a1_extra } else { ah };
+    let mut top = audio_area.min.y - app.ui.timeline.a_scroll;
+    for (i, (tr, height)) in seq.audio_tracks.iter().zip(&audio_hs).enumerate() {
         let rect = Rect::from_min_max(pos2(content.min.x, top), pos2(content.max.x, top + height));
+        top += height;
         rows.push(Row { track: tr.id, kind: TrackKind::Audio, index: i, rect, lane: app.ui.timeline.track_lanes.contains_key(&tr.id.0) });
     }
     let (v_scroll, a_scroll) = (app.ui.timeline.v_scroll, app.ui.timeline.a_scroll);
@@ -1289,7 +1294,7 @@ mod new_track_tests {
         // video area 0..150 holds V1..V3 exactly; scrolled up as far as it goes
         let area = Rect::from_min_max(pos2(0.0, 0.0), pos2(800.0, 150.0));
         let mut v_scroll = f32::MAX;
-        let (tops, _) = video_row_tops(area, 3, 50.0, &mut v_scroll);
+        let (tops, _) = video_row_tops(area, &[50.0; 3], 50.0, &mut v_scroll);
         let rows = seq
             .video_tracks
             .iter()
@@ -1316,7 +1321,7 @@ mod new_track_tests {
         assert_eq!(new_track_at(&seq, &layout, 10.0, 50.0, 50.0), Some((TrackKind::Video, Rect::from_min_max(pos2(0.0, 0.0), pos2(800.0, 50.0)))));
         // scrolled to the bottom, V1..V3 fill the area as before
         let mut v_scroll = 0.0;
-        assert_eq!(video_row_tops(area, 3, 50.0, &mut v_scroll).0, vec![100.0, 50.0, 0.0]);
+        assert_eq!(video_row_tops(area, &[50.0; 3], 50.0, &mut v_scroll).0, vec![100.0, 50.0, 0.0]);
     }
 }
 

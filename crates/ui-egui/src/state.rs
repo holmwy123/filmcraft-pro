@@ -189,6 +189,8 @@ pub struct TimelineView {
     pub split: f32,
     pub video_track_h: f32,
     pub audio_track_h: f32,
+    /// Tracks the user resized one by one (by track id); the others use the heights above.
+    pub track_h: std::collections::BTreeMap<u64, f32>,
     pub header_w: f32,
     pub show_thumbnails: bool,
     /// Which frames a video clip shows while `show_thumbnails` is on (the wrench menu).
@@ -236,6 +238,7 @@ impl Default for TimelineView {
             split: 0.5,
             video_track_h: 46.0,
             audio_track_h: 46.0,
+            track_h: Default::default(),
             header_w: 204.0,
             show_thumbnails: true,
             thumbnail_mode: ThumbnailMode::Head,
@@ -491,8 +494,9 @@ pub struct UiState {
     /// The header bar (Home, Import, Edit, Export, workspaces). An app that embeds FilmCraft can hide it.
     #[serde(default = "shown")]
     pub show_header: bool,
-    /// The status bar (hints, messages, job progress). An app that embeds FilmCraft can hide it.
-    #[serde(default = "shown")]
+    /// The status bar (hints, messages, job progress). Off by default: vertical space matters more
+    /// while editing. An app that embeds FilmCraft can show it.
+    #[serde(default)]
     pub show_status_bar: bool,
     pub dark: bool,
     /// Color Grading scopes visible in the Program monitor area.
@@ -1063,7 +1067,7 @@ impl Default for UiState {
             effect_controls_view: None,
             show_menu_bar: true,
             show_header: true,
-            show_status_bar: true,
+            show_status_bar: false,
             dark: true,
             show_scopes: false,
             status: String::new(),

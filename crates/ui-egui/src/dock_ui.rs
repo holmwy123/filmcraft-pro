@@ -413,6 +413,9 @@ impl FilmcraftApp {
         if self.dock_specs.timeline_title != timeline_title {
             self.dock_specs.edit(|specs| specs.timeline_title = timeline_title);
         }
+        // The Tools strip keeps its thin fixed width on every pass, so a drag of its divider can't
+        // leave it stuck at some other width.
+        self.ui.dock.pin_tools_width();
         if self.dock_specs.locked != self.workspaces.layout_locked {
             let locked = self.workspaces.layout_locked;
             self.dock_specs.edit(|specs| specs.locked = locked);

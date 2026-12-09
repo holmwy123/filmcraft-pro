@@ -37,9 +37,9 @@ fn body_extent(h: &Harness<'static, FilmcraftApp>) -> (f32, f32) {
 }
 
 #[test]
-fn header_and_status_bar_are_shown_by_default() {
+fn the_header_is_shown_by_default_and_the_status_bar_is_not() {
     assert!(UiState::default().show_header);
-    assert!(UiState::default().show_status_bar);
+    assert!(!UiState::default().show_status_bar, "the status bar takes editing space, so it starts hidden");
     let h = harness(true, true);
     assert!(!h.state().auto.query("header.").is_empty());
     assert!(!h.state().auto.query("status.").is_empty());
@@ -61,12 +61,12 @@ fn hidden_header_and_status_bar_give_the_panels_the_window() {
 }
 
 #[test]
-fn saved_ui_state_without_the_flags_shows_the_chrome() {
+fn saved_ui_state_without_the_flags_shows_the_header_only() {
     let mut v = serde_json::to_value(UiState::default()).unwrap();
     let obj = v.as_object_mut().unwrap();
     assert!(obj.remove("show_header").is_some());
     assert!(obj.remove("show_status_bar").is_some());
     let ui: UiState = serde_json::from_value(v).unwrap();
     assert!(ui.show_header);
-    assert!(ui.show_status_bar);
+    assert!(!ui.show_status_bar);
 }

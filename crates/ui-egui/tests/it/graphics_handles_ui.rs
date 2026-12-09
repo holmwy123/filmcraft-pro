@@ -1944,6 +1944,34 @@ fn double_click_and_select_all_select_the_text_being_edited() {
     assert_eq!(d.harness.state().session.state.selection, selection, "and leaves the timeline selection alone");
 }
 
+/// While text is being edited, a double click selects the word under the pointer and a triple click
+/// the whole line, so no drag is needed to select either.
+#[test]
+fn double_and_triple_clicks_in_edited_text_select_a_word_and_a_line() {
+    const TEXT: &str = "Night Drive Now";
+    let mut d = Driver::new();
+    let r = d.exec("graphics.newText", json!({"text": TEXT, "position": [600, 500], "size": 120}));
+    let clip = r["clip"].as_u64().unwrap();
+    let pre = d.select(clip);
+    let (a, b) = (d.handle(&pre, 0), d.handle(&pre, 2));
+    let (x, y) = ((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0);
+    // editing without any click, so the click count below starts from zero
+    d.ok("ui.set", json!({"tool": "Type", "gfxEdit": {"clip": clip, "layer": 0, "caret": 0, "anchor": 0}}));
+    d.frames(2);
+    let selection = |d: &Driver| d.harness.state().ui.gfx_edit.as_ref().map(|e| (e.anchor.min(e.caret), e.anchor.max(e.caret))).unwrap();
+    // a double click picks the one word under the pointer
+    d.ok("ui.click", json!({"x": x, "y": y, "count": 2}));
+    d.frames(4);
+    let (from, to) = selection(&d);
+    let word = &TEXT[from..to];
+    assert!(!word.is_empty() && !word.contains(' ') && word.len() < TEXT.len(), "a word is selected, not everything: {word:?}");
+    assert!(TEXT.split(' ').any(|w| w == word), "a whole word: {word:?}");
+    // the third click in a row picks the line
+    d.ok("ui.click", json!({"x": x, "y": y, "count": 1}));
+    d.frames(4);
+    assert_eq!(selection(&d), (0, TEXT.len()), "the line");
+}
+
 /// #1953: while a graphic's text is edited, the native macOS menu's Copy and Cut (the menu bar
 /// takes ⌘C and ⌘X first) copy the selected text, not the graphic clip, and Paste asks the window
 /// for the clipboard text instead of pasting clips.

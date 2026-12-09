@@ -659,7 +659,7 @@ fn move_existing_clip_to_a_new_track(audio: bool, linked: bool) {
     let mut d = Driver::demo_snap_off();
     d.exec("sequence.linkedSelection", json!({"on": linked}));
     d.exec("sequence.snap", json!({"on": false}));
-    d.ok("ui.set", json!({"timeline":{"videoTrackHeight":32,"audioTrackHeight":32}}));
+    d.ok("ui.set", json!({"timeline":{"videoTrackHeight":32,"audioTrackHeight":24}}));
     d.frames(6);
     let q = d.app().session.active_sequence().unwrap();
     let tracks = if audio { &q.audio_tracks } else { &q.video_tracks };

@@ -67,7 +67,12 @@ pub fn build(b: HarnessBuilder<FilmcraftApp>, app: FilmcraftApp) -> AppHarness {
 /// The app on `session`, listening on a control channel; returns the harness and the sender.
 pub fn launch(session: Session, b: HarnessBuilder<FilmcraftApp>) -> (AppHarness, Sender<ControlRequest>) {
     let (tx, rx) = channel();
-    (build(b, FilmcraftApp::new(session).with_control(rx)), tx)
+    let mut app = FilmcraftApp::new(session).with_control(rx);
+    // The app starts with the status bar hidden and the layout locked; most tests drive both: they
+    // look for the status bar's text and drag panels about. The defaults have tests of their own.
+    app.ui.show_status_bar = true;
+    app.workspaces.layout_locked = false;
+    (build(b, app), tx)
 }
 
 /// Run the first frames (theme and fonts installed) of a freshly built driver.
@@ -533,6 +538,10 @@ pub trait Launch: Drive + Sized {
         let mut session = demo_session();
         session.execute("sequence.snap", json!({"on": false})).expect("snapping off");
         let mut d = Self::open(session, builder().with_step_dt(1.0 / 60.0));
+        // Video tracks tall enough that a clip's name strip sits above the lower part of the row
+        // where a transition takes the press, and audio tracks leaving room below the last one.
+        d.ok("ui.set", json!({"timeline": {"videoTrackHeight": 60.0, "audioTrackHeight": 46.0}}));
+        d.frames(2);
         d.ok("ui.elements", json!({"prefix": "timeline.clip."}));
         d
     }

@@ -663,7 +663,7 @@ mod legacy {
 }
 
 /// The width of the Tools panel in the built-in workspaces, in points.
-const TOOLS_WIDTH: f32 = 64.0;
+const TOOLS_WIDTH: f32 = 52.0;
 /// The width of the Audio Meters in the built-in workspaces, in points.
 const METERS_WIDTH: f32 = 116.0;
 
@@ -1258,7 +1258,8 @@ mod tests {
         assert_eq!(slugs.len(), 2, "every saved workspace keeps its own menu command");
         assert!(!slugs.contains(&slug("Lined Script")), "the built-in's command is free");
         // Marked preferences are left alone, including saved changes to the built-in.
-        let mut marked = WorkspacePrefs { saved: vec![saved("Lined Script")], current: "Lined Script".into(), last: None, lined_script_builtin: true, layout_locked: true };
+        let mut marked =
+            WorkspacePrefs { saved: vec![saved("Lined Script")], current: "Lined Script".into(), last: None, lined_script_builtin: true, layout_locked: true };
         marked.keep_custom_lined_script();
         assert_eq!(marked.saved[0].name, "Lined Script");
     }
@@ -1453,8 +1454,13 @@ mod tests {
             saved: Vec<OldSaved>,
         }
         let read = |layout: &Layout| {
-            let prefs =
-                WorkspacePrefs { saved: vec![SavedWorkspace::new("Mine", layout).unwrap()], current: "Mine".into(), last: None, lined_script_builtin: true, layout_locked: true };
+            let prefs = WorkspacePrefs {
+                saved: vec![SavedWorkspace::new("Mine", layout).unwrap()],
+                current: "Mine".into(),
+                last: None,
+                lined_script_builtin: true,
+                layout_locked: true,
+            };
             let text = serde_json::to_string(&prefs).unwrap();
             assert_eq!(saved_docking(&serde_json::from_str(&text).unwrap(), "Mine"), *layout, "{text}");
             let old: OldPrefs = serde_json::from_str(&text).unwrap();
