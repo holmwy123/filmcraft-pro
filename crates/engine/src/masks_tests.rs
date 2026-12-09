@@ -294,6 +294,90 @@ fn tracking_follows_known_motion_forward_and_backward() {
     assert_eq!(&undo[undo.len() - 2..], ["Track Mask", "Track Mask"], "{undo:?}");
 }
 
+/// `tracking_session` plus a second video track holding a plain overlay clip: (session, overlay).
+fn pin_session() -> (Session, ClipId) {
+    let (mut s, _) = tracking_session();
+    let rate = filmcraft_time::FrameRate::FPS_24;
+    let seq = s.state.active_sequence.unwrap();
+    let mut p = (*s.project).clone();
+    let g = filmcraft_media::generators::GeneratorSource::new(
+        filmcraft_media::Generator::ColorMatte { color: [1.0, 0.0, 0.0, 1.0] },
+        64,
+        64,
+        rate,
+        rate.tick_of(48),
+    );
+    use filmcraft_media::MediaSource;
+    let info = g.info().clone();
+    let item = p.add_item(
+        "badge",
+        filmcraft_project::Label::Iris,
+        filmcraft_project::ItemKind::Media(Box::new(filmcraft_project::MediaClip {
+            media: filmcraft_project::MediaRef::Generator(g.generator.clone()),
+            info,
+            interpret: Default::default(),
+            mark_in: None,
+            mark_out: None,
+            markers: vec![],
+            offline: false,
+            proxy: None,
+            identity: None,
+        })),
+        None,
+    );
+    let ti =
+        p.make_track_item(item, filmcraft_project::TrackKind::Video, Tick::ZERO, filmcraft_time::TimeRange::new(Tick::ZERO, rate.tick_of(48)), rate).unwrap();
+    let clip = ti.id;
+    let q = p.sequence_mut(seq).unwrap();
+    while q.video_tracks.len() < 2 {
+        let mut t = q.video_tracks[0].clone();
+        t.items.clear();
+        t.id = filmcraft_project::TrackId(q.video_tracks.iter().map(|t| t.id.0).max().unwrap() + 100);
+        q.video_tracks.push(t);
+    }
+    q.video_tracks[1].items.push(ti);
+    s.project = std::sync::Arc::new(p);
+    (s, clip)
+}
+
+/// A clip pinned to a point of moving footage follows it: the overlay's Position is keyed per frame
+/// and lands on the point's true position, in one undo step.
+#[test]
+fn a_pinned_clip_follows_a_point_of_the_background() {
+    let (mut s, over) = pin_session();
+    let c = truth(0.0).apply(filmcraft_geom::Vec2::ZERO);
+    s.execute("effects.setParam", json!({"clip": over.0, "effect": "motion", "param": "position", "value": [c.x, c.y]})).unwrap();
+    let before = s.history.undo.len();
+    let r = s
+        .execute(
+            "tracking.pin",
+            json!({"clip": over.0, "frames": 12, "region": [c.x - 60.0, c.y - 60.0, 120.0, 120.0], "method": "positionScaleRotation", "wait": true}),
+        )
+        .unwrap();
+    assert_eq!(r["frames"], 12, "{r}");
+    assert!(s.pin_jobs.is_empty());
+    let rate = filmcraft_time::FrameRate::FPS_24;
+    let it = s.active_sequence().unwrap().video_tracks[1].items[0].clone();
+    let pos = it.effect("motion").unwrap().param("position").unwrap().clone();
+    assert_eq!(pos.keyframes.len(), 13, "the start frame and 12 tracked frames");
+    let mut worst = 0.0f64;
+    for f in [0i64, 3, 6, 9, 12] {
+        let want = truth(f as f64).apply(filmcraft_geom::Vec2::ZERO);
+        worst = worst.max((pos.vec2_at(rate.tick_of(f)) - want).length());
+    }
+    eprintln!("pin tracking: max position error {worst:.3} px over 12 frames");
+    assert!(worst < 2.0, "max position error {worst} px");
+    assert_eq!(s.history.undo.len(), before + 1, "one undo step");
+    s.execute("edit.undo", json!({})).unwrap();
+    assert!(s.active_sequence().unwrap().video_tracks[1].items[0].effect("motion").unwrap().param("position").unwrap().keyframes.is_empty());
+}
+
+#[test]
+fn pinning_needs_a_background_under_the_clip() {
+    let (mut s, clip) = tracking_session();
+    assert!(s.execute("tracking.pin", json!({"clip": clip.0})).is_err(), "nothing below the only clip");
+}
+
 #[test]
 fn tracking_runs_in_the_background_and_can_be_cancelled() {
     let (mut s, _) = tracking_session();
