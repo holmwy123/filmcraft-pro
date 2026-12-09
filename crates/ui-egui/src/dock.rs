@@ -200,11 +200,19 @@ pub struct WorkspacePrefs {
     /// built-in. A missing field reads as false; new preferences start true.
     #[serde(default)]
     pub lined_script_builtin: bool,
+    /// Lock Workspace: panels and groups can't be dragged, floated or closed, so nothing moves
+    /// by accident while editing. On until the user unlocks it.
+    #[serde(default = "locked_by_default")]
+    pub layout_locked: bool,
+}
+
+fn locked_by_default() -> bool {
+    true
 }
 
 impl Default for WorkspacePrefs {
     fn default() -> Self {
-        Self { saved: Vec::new(), current: String::new(), last: None, lined_script_builtin: true }
+        Self { saved: Vec::new(), current: String::new(), last: None, lined_script_builtin: true, layout_locked: true }
     }
 }
 
@@ -1174,6 +1182,7 @@ mod tests {
             current: "Mine".into(),
             last: None,
             lined_script_builtin: true,
+            layout_locked: true,
         };
         let loaded = saved_docking(&prefs, "Mine");
         assert!(loaded.is_docked(PanelKind::Tools) && loaded.is_visible(PanelKind::Info) && loaded.is_visible(PanelKind::Effects), "{loaded:?}");
@@ -1221,7 +1230,7 @@ mod tests {
         assert_eq!(*size, SplitSize::FixedFirst(300.0));
         assert_eq!(saved_docking(&prefs, "Broken"), workspace("Broken"));
         let saved = SavedWorkspace { name: "Mine".into(), workspace: serde_json::to_value(Workspace::new(mine.clone())).unwrap(), ..Default::default() };
-        let prefs = WorkspacePrefs { saved: vec![saved], current: "Mine".into(), last: None, lined_script_builtin: true };
+        let prefs = WorkspacePrefs { saved: vec![saved], current: "Mine".into(), last: None, lined_script_builtin: true, layout_locked: true };
         let text = serde_json::to_string(&prefs).unwrap();
         assert!(!text.contains("\"layout\":{\"Split\""), "{text}");
         let back: WorkspacePrefs = serde_json::from_str(&text).unwrap();
@@ -1238,6 +1247,7 @@ mod tests {
             current: "linedscript".into(),
             last: Some(saved("linedscript")),
             lined_script_builtin: false,
+            layout_locked: true,
         };
         prefs.keep_custom_lined_script();
         let names: Vec<&str> = prefs.saved.iter().map(|entry| entry.name.as_str()).collect();
@@ -1248,7 +1258,7 @@ mod tests {
         assert_eq!(slugs.len(), 2, "every saved workspace keeps its own menu command");
         assert!(!slugs.contains(&slug("Lined Script")), "the built-in's command is free");
         // Marked preferences are left alone, including saved changes to the built-in.
-        let mut marked = WorkspacePrefs { saved: vec![saved("Lined Script")], current: "Lined Script".into(), last: None, lined_script_builtin: true };
+        let mut marked = WorkspacePrefs { saved: vec![saved("Lined Script")], current: "Lined Script".into(), last: None, lined_script_builtin: true, layout_locked: true };
         marked.keep_custom_lined_script();
         assert_eq!(marked.saved[0].name, "Lined Script");
     }
@@ -1444,7 +1454,7 @@ mod tests {
         }
         let read = |layout: &Layout| {
             let prefs =
-                WorkspacePrefs { saved: vec![SavedWorkspace::new("Mine", layout).unwrap()], current: "Mine".into(), last: None, lined_script_builtin: true };
+                WorkspacePrefs { saved: vec![SavedWorkspace::new("Mine", layout).unwrap()], current: "Mine".into(), last: None, lined_script_builtin: true, layout_locked: true };
             let text = serde_json::to_string(&prefs).unwrap();
             assert_eq!(saved_docking(&serde_json::from_str(&text).unwrap(), "Mine"), *layout, "{text}");
             let old: OldPrefs = serde_json::from_str(&text).unwrap();

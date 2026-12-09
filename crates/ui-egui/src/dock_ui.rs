@@ -99,6 +99,8 @@ const PANEL_COMMANDS: [&str; 9] = [
 #[derive(Clone, Debug, Default, PartialEq, craft_ui::contract::PlainData)]
 pub(crate) struct FilmSpecs {
     timeline_title: Option<String>,
+    /// Lock Workspace: no panel moves, floats or closes.
+    locked: bool,
 }
 
 impl PanelSpecs<PanelKind> for FilmSpecs {
@@ -114,6 +116,10 @@ impl PanelSpecs<PanelKind> for FilmSpecs {
             _ => WindowKind::Tool,
         };
         PanelSpec::new(title).window_kind(kind).allow_native(true)
+    }
+
+    fn permissions(&self, _panel: &PanelKind) -> Permissions {
+        if self.locked { Permissions::ALL.locked() } else { Permissions::ALL }
     }
 }
 
@@ -406,6 +412,10 @@ impl FilmcraftApp {
         let timeline_title = seqs.open.is_empty().then(|| seqs.label());
         if self.dock_specs.timeline_title != timeline_title {
             self.dock_specs.edit(|specs| specs.timeline_title = timeline_title);
+        }
+        if self.dock_specs.locked != self.workspaces.layout_locked {
+            let locked = self.workspaces.layout_locked;
+            self.dock_specs.edit(|specs| specs.locked = locked);
         }
         self.sync_live();
         // The app moved its panel focus itself since the last pass (Source after `source.open`, a

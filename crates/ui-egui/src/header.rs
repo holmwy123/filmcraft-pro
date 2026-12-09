@@ -119,6 +119,10 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
         crate::panels::settings::cycle_appearance(app, ui.ctx());
     }
     let ws_resp = btn(ui, Icon::Workspaces, "workspaces", tl!("Workspaces"), app);
+    let (lock_icon, lock_tip) = lock_face(app.workspaces.layout_locked);
+    if btn(ui, lock_icon, "lockWorkspace", lock_tip, app).clicked() {
+        toggle_layout_lock(app, ui.ctx());
+    }
     // workspace name (caps)
     let ws = crate::i18n::to_uppercase(crate::i18n::t(&app.ui.workspace));
     let wg = p.layout_no_wrap(ws.clone(), Tokens::ui(11.0), t.text_dim);
@@ -201,6 +205,17 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
         if area.response.clicked_elsewhere() && !(ws_resp.clicked() || wresp.clicked()) {
             ui.ctx().data_mut(|d| d.insert_temp(popup_id, false));
         }
+    }
+}
+
+/// The Lock Workspace button: a closed padlock while panels are held in place.
+fn lock_face(locked: bool) -> (Icon, &'static str) {
+    if locked { (Icon::Lock, tl!("Unlock Workspace")) } else { (Icon::Unlock, tl!("Lock Workspace")) }
+}
+
+fn toggle_layout_lock(app: &mut FilmcraftApp, ctx: &egui::Context) {
+    if let Err(e) = crate::menus::invoke(app, ctx, "window.workspace.lock", serde_json::json!({})) {
+        app.ui.status = e;
     }
 }
 

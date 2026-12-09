@@ -13,7 +13,7 @@ use crate::menus::MenuItem;
 use crate::state::WorkspaceDialog;
 
 /// Command ids under `window.workspace.` that are not workspace names.
-const ACTIONS: [&str; 6] = ["reset", "saveChanges", "saveAs", "edit", "rename", "delete"];
+const ACTIONS: [&str; 7] = ["reset", "saveChanges", "saveAs", "edit", "rename", "delete", "lock"];
 
 /// `window.workspace.*`: switch (`window.workspace.<name>`), `reset`, `saveChanges`,
 /// `saveAs {name?}` (no name: open the dialog), `edit`, `rename {from, to}`, `delete {name}`.
@@ -26,6 +26,13 @@ pub fn route(app: &mut FilmcraftApp, id: &str, params: &Value) -> Option<Result<
             app.set_workspace(&n);
             // the saved layout is the one to come back to now, not the one remembered at the last close
             app.forget_remembered_layout(&n).map(|()| json!({"workspace": n}))
+        }
+        // `lock {locked?}`: no argument toggles. A locked layout keeps its panels where they are.
+        "lock" => {
+            let locked = params.get("locked").and_then(Value::as_bool).unwrap_or(!app.workspaces.layout_locked);
+            let mut next = app.workspaces.clone();
+            next.layout_locked = locked;
+            app.set_workspaces(next).map(|()| json!({"locked": locked}))
         }
         "saveChanges" => {
             let n = app.ui.workspace.clone();
