@@ -37,15 +37,15 @@ fn body_extent(h: &Harness<'static, FilmcraftApp>) -> (f32, f32) {
 }
 
 #[test]
-fn the_header_is_shown_by_default_and_the_status_bar_is_not() {
+fn the_header_and_the_status_bar_are_shown_by_default() {
     assert!(UiState::default().show_header);
-    assert!(!UiState::default().show_status_bar, "the status bar takes editing space, so it starts hidden");
+    assert!(UiState::default().show_status_bar, "the hint bar is part of the window, as in the reference");
     let h = harness(true, true);
     assert!(!h.state().auto.query("header.").is_empty());
     assert!(!h.state().auto.query("status.").is_empty());
     let (top, bottom) = body_extent(&h);
-    assert!(top >= 38.0, "panels start under the header: {top}");
-    assert!(bottom <= H - 20.0, "panels end above the status bar: {bottom}");
+    assert!(top >= 21.0 + 37.0, "panels start under the menu row and the header: {top}");
+    assert!(bottom <= H - 25.0, "panels end above the status bar: {bottom}");
     assert!(h.state().ui_error.is_none(), "{:?}", h.state().ui_error);
 }
 

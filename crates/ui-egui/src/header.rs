@@ -11,7 +11,10 @@ use crate::state::Mode;
 use crate::theme::Tokens;
 
 /// Height of the header bar. With `integrated_titlebar` it sits in the macOS title-bar strip.
-pub const HEIGHT: f32 = 38.0;
+pub const HEIGHT: f32 = 37.0;
+
+/// Height of the menu bar's own row above the header (Windows and Linux; macOS has the native one).
+pub const MENU_ROW_HEIGHT: f32 = 21.0;
 
 /// The native window title (and so the taskbar) marks unsaved changes with "*" after the project.
 fn sync_native_title(app: &FilmcraftApp, ctx: &egui::Context) {
@@ -70,17 +73,7 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
         }
         x += gw + 24.0;
     }
-    let mut left_end = x;
-    // In-window menus when there is no native menu bar.
-    if app.ui.show_menu_bar {
-        let menu_rect = Rect::from_min_max(pos2(x + 6.0, rect.min.y + 7.0), pos2(x + 520.0, rect.max.y - 7.0));
-        let mut mu = ui.new_child(egui::UiBuilder::new().max_rect(menu_rect).layout(egui::Layout::left_to_right(egui::Align::Center)));
-        mu.style_mut().visuals.widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
-        mu.style_mut().visuals.widgets.inactive.bg_stroke = Stroke::NONE;
-        mu.style_mut().visuals.override_text_color = Some(t.text_dim);
-        crate::menus::menu_bar(app, &mut mu);
-        left_end = mu.min_rect().max.x;
-    }
+    let left_end = x;
     // Document title, centred
     let title = if app.session.is_dirty() { tlf!("{name} - Edited", name = app.session.project.name) } else { app.session.project.name.clone() };
     sync_native_title(app, ui.ctx());
@@ -228,6 +221,19 @@ fn toggle_layout_lock(app: &mut FilmcraftApp, ctx: &egui::Context) {
     if let Err(e) = crate::menus::invoke(app, ctx, "window.workspace.lock", serde_json::json!({})) {
         app.ui.status = e;
     }
+}
+
+/// The in-window menu bar, in its own row (`MENU_ROW_HEIGHT` tall) above the header, where there is
+/// no native menu bar.
+pub fn show_menu_row(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
+    let t = app.tokens;
+    ui.painter().rect_filled(rect, 0.0, t.header_bg);
+    let menu_rect = Rect::from_min_max(pos2(rect.min.x + 8.0, rect.min.y), pos2(rect.max.x - 8.0, rect.max.y));
+    let mut mu = ui.new_child(egui::UiBuilder::new().max_rect(menu_rect).layout(egui::Layout::left_to_right(egui::Align::Center)));
+    mu.style_mut().visuals.widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
+    mu.style_mut().visuals.widgets.inactive.bg_stroke = Stroke::NONE;
+    mu.style_mut().visuals.override_text_color = Some(t.text_dim);
+    crate::menus::menu_bar(app, &mut mu);
 }
 
 #[cfg(test)]

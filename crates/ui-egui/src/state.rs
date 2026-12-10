@@ -1067,7 +1067,7 @@ impl Default for UiState {
             effect_controls_view: None,
             show_menu_bar: true,
             show_header: true,
-            show_status_bar: false,
+            show_status_bar: true,
             dark: true,
             show_scopes: false,
             status: String::new(),
