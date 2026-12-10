@@ -630,8 +630,10 @@ mod imp {
             };
             prog.finished.store(true, Ordering::Relaxed);
             *lock(&res) = Some(match err {
-                Some(e) if e != "stopped" => Err(e),
-                _ => Ok(filmcraft_export::Report { frames: done, seconds: secs, render_fps: done as f64 / secs.max(1e-6), ..Default::default() }),
+                // the frames tracked so far are already in the mask; the job says it was cancelled
+                Some(e) if e == "stopped" => Err(format!("Cancelled: {done} frame(s) tracked are kept")),
+                Some(e) => Err(e),
+                None => Ok(filmcraft_export::Report { frames: done, seconds: secs, render_fps: done as f64 / secs.max(1e-6), ..Default::default() }),
             });
         };
         let run = crate::export_tools::guard_job(job.progress.clone(), job.result.clone(), run);
