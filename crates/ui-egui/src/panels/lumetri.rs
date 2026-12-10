@@ -667,7 +667,7 @@ fn curve_editor(ui: &mut egui::Ui, e: &EffectInstance, id: &str, hue: bool, col:
     let h = if hue { w * 0.45 } else { w }.min(420.0);
     let (area, resp) = ui.allocate_exact_size(vec2(w, h), Sense::click_and_drag());
     let p = ui.painter();
-    p.rect_filled(area, 2.0, Color32::from_rgb(0x16, 0x16, 0x16));
+    p.rect_filled(area, 0.0, Color32::BLACK);
     for i in 1..4 {
         let f = i as f32 / 4.0;
         p.line_segment(
@@ -678,6 +678,10 @@ fn curve_editor(ui: &mut egui::Ui, e: &EffectInstance, id: &str, hue: bool, col:
             [pos2(area.min.x, area.min.y + area.height() * f), pos2(area.max.x, area.min.y + area.height() * f)],
             Stroke::new(1.0, Color32::from_rgb(0x2a, 0x2a, 0x2a)),
         );
+    }
+    if !hue {
+        // faint reference diagonal: where the curve sits when it changes nothing
+        p.line_segment([area.left_bottom(), area.right_top()], Stroke::new(1.0, Color32::from_rgb(0x3a, 0x3a, 0x3a)));
     }
     if hue {
         let n = 36;
@@ -718,7 +722,13 @@ fn curve_editor(ui: &mut egui::Ui, e: &EffectInstance, id: &str, hue: bool, col:
     let mut changed = false;
     for (i, q) in pts.iter().enumerate() {
         let sp = to_screen(*q);
-        p.circle_filled(sp, 4.0, if dragging == Some(i) { t.hot_text } else { col });
+        // hollow squares; the one being dragged is filled
+        let sq = Rect::from_center_size(sp, vec2(7.0, 7.0));
+        if dragging == Some(i) {
+            p.rect_filled(sq, 0.0, t.hot_text);
+        } else {
+            p.rect_stroke(sq, 0.0, Stroke::new(1.5, col), StrokeKind::Inside);
+        }
     }
     if resp.drag_started()
         && let Some(pos) = resp.interact_pointer_pos()
