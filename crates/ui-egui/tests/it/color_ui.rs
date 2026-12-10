@@ -606,3 +606,36 @@ fn dragging_a_slider_knob_moves_the_value_slowly() {
     // by 40 / width * range
     assert!(moved > 0.0 && moved < 40.0 / width * 10.0 * 0.5, "moved {moved}: {}", lumetri(&mut d, clip)["params"]["exposure"]);
 }
+
+/// Spec 17.2: Basic Correction has Auto and Reset buttons and an Intensity slider that is greyed
+/// until Auto has been used; Reset puts every Basic slider back to its default.
+#[test]
+fn basic_correction_has_auto_reset_and_intensity() {
+    let mut d = Driver::demo();
+    d.ok("ui.set", json!({"workspace": "Color"}));
+    d.frames(3);
+    let clip = select_first_clip(&mut d);
+    d.ok("ui.set", json!({"focused": "LumetriColor"}));
+    d.frames(4);
+    for id in ["lumetri.auto", "lumetri.reset", "lumetri.autoIntensity"] {
+        assert!(d.element(id).is_some(), "{id}: {:?}", d.ids("lumetri."));
+    }
+    let intensity = d.ok("ui.elements", json!({"prefix": "lumetri.autoIntensity"}));
+    assert_eq!(intensity[0]["enabled"], json!(false), "greyed until Auto is used: {intensity}");
+    // a change to put back
+    d.exec("effects.apply", json!({"clips": [clip], "effect": "lumetri"}));
+    let idx = lumetri_index(&mut d, clip);
+    d.exec("effects.setParam", json!({"clip": clip, "effect": idx, "param": "contrast", "value": 30.0}));
+    d.click("lumetri.auto");
+    d.frames(3);
+    let intensity = d.ok("ui.elements", json!({"prefix": "lumetri.autoIntensity"}));
+    assert_eq!(intensity[0]["enabled"], json!(true), "Auto enables Intensity: {intensity}");
+    d.click("lumetri.reset");
+    d.frames(3);
+    let e = lumetri(&mut d, clip);
+    let num = |k: &str| e["params"][k]["value"].as_str().and_then(|s| s.trim_start_matches("Float(").trim_end_matches(')').parse::<f64>().ok());
+    assert_eq!(num("contrast"), Some(0.0), "Reset restores contrast: {}", e["params"]["contrast"]);
+    assert_eq!(num("exposure"), Some(0.0));
+    let intensity = d.ok("ui.elements", json!({"prefix": "lumetri.autoIntensity"}));
+    assert_eq!(intensity[0]["enabled"], json!(false), "Reset greys Intensity again");
+}

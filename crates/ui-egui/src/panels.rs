@@ -21,6 +21,7 @@ pub mod import_mode;
 pub mod interchange_export;
 pub mod keyboard;
 pub mod lumetri;
+pub mod lumetri_auto;
 pub mod masks;
 pub mod media_browser;
 pub mod media_dialogs;

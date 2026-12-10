@@ -68,6 +68,7 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
     egui::ScrollArea::vertical().auto_shrink([false, false]).wheel_scroll_multiplier(egui::vec2(1.0, 3.0)).show(&mut bui, |ui| {
         if open_section(ui, app, &e, "Basic Correction", "basic_on", "basic", &mut sections) {
             lut_combo(ui, app, &e, "input_lut", tl!("Input LUT"), true, &mut lut_actions);
+            auto_controls(ui, app, (&e, mt, clip, idx), &mut actions, &mut auto_rows);
             sub(ui, &t, tl!("Color"));
             slider(ui, &e, mt, "temperature", tl!("Temperature"), Some(Gradient::Temp), &t, &mut actions, clip, idx);
             slider(ui, &e, mt, "tint", tl!("Tint"), Some(Gradient::Tint), &t, &mut actions, clip, idx);
@@ -440,6 +441,75 @@ fn section(ui: &mut egui::Ui, app: &mut FilmcraftApp, name: &str, on: bool) -> (
         }
     }
     (open, false)
+}
+
+/// The Auto and Reset buttons (right-aligned) and the Intensity slider under them, greyed until Auto
+/// has been used on this clip. See [`super::lumetri_auto`].
+fn auto_controls(
+    ui: &mut egui::Ui,
+    app: &mut FilmcraftApp,
+    (e, mt, clip, idx): (&EffectInstance, Tick, ClipId, usize),
+    actions: &mut Actions,
+    rows: &mut Vec<(String, Rect, &'static str)>,
+) {
+    let t = app.tokens;
+    use super::lumetri_auto::{AutoState, BASIC, suggest};
+    let key = egui::Id::unique("lumetri-auto-state");
+    let state: Option<AutoState> = ui.ctx().data(|d| d.get_temp::<AutoState>(key)).filter(|s| s.clip == clip.0);
+    let value = |id: &str, default: f64| e.param(id).map(|p| p.f64_at(mt)).unwrap_or(default);
+    let push = |actions: &mut Actions, values: Vec<(String, f64)>| {
+        for (name, v) in values {
+            actions.push(json!({"clip": clip.0, "effect": idx, "param": name, "value": v}));
+        }
+    };
+    let (mut auto, mut reset) = (false, false);
+    ui.horizontal(|ui| {
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let r = ui.button(tl!("Reset")).on_hover_text(tl!("Put every Basic Correction slider back to its default"));
+            reset = r.clicked();
+            rows.push(("lumetri.reset".into(), r.rect, "Reset"));
+            let r = ui.button(format!("✦ {}", tl!("Auto"))).on_hover_text(tl!("Adjust the Light sliders for a balanced picture"));
+            auto = r.clicked();
+            rows.push(("lumetri.auto".into(), r.rect, "Auto"));
+        });
+    });
+    let mut amount = state.as_ref().map_or(100.0, |s| s.amount);
+    ui.add_enabled_ui(state.is_some(), |ui| {
+        ui.horizontal(|ui| {
+            ui.add_sized(vec2(110.0, 20.0), egui::Label::new(egui::RichText::new(tl!("Intensity")).color(t.text_dim)));
+            let r = ui.add(egui::Slider::new(&mut amount, 0.0..=100.0).show_value(true));
+            app.auto.add_response("lumetri.autoIntensity", &r, "Intensity");
+            if r.changed()
+                && let Some(mut s) = state.clone()
+            {
+                s.amount = amount;
+                push(actions, s.blended());
+                ui.ctx().data_mut(|d| d.insert_temp(key, s));
+            }
+        });
+    });
+    if reset {
+        let changed: Vec<(String, f64)> = BASIC.iter().filter(|(id, d)| (value(id, *d) - d).abs() > 1e-9).map(|(id, d)| ((*id).to_string(), *d)).collect();
+        push(actions, changed);
+        ui.ctx().data_mut(|d| d.remove::<AutoState>(key));
+    }
+    if auto {
+        let read = app.session.execute("scopes.read", json!({"scopes": ["histogram"]}));
+        let luma: Vec<u64> =
+            read.ok().and_then(|r| r["histogram"]["y"].as_array().map(|a| a.iter().map(|n| n.as_u64().unwrap_or(0)).collect())).unwrap_or_default();
+        let changes = suggest(&luma);
+        if changes.is_empty() {
+            app.ui.status = tl!("Auto found no picture to adjust at the playhead").into();
+        } else {
+            let range = |id: &str| if id == "exposure" { 5.0 } else { 100.0 };
+            let before: Vec<(String, f64)> = changes.iter().map(|(id, _)| ((*id).to_string(), value(id, 0.0))).collect();
+            let target: Vec<(String, f64)> =
+                changes.iter().zip(&before).map(|((id, d), (_, b))| ((*id).to_string(), (b + d).clamp(-range(id), range(id)))).collect();
+            let s = AutoState { clip: clip.0, before, target, amount: 100.0 };
+            push(actions, s.blended());
+            ui.ctx().data_mut(|d| d.insert_temp(key, s));
+        }
+    }
 }
 
 fn sub(ui: &mut egui::Ui, t: &Tokens, name: &str) {
