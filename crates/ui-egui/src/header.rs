@@ -128,7 +128,7 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
         toggle_layout_lock(app, ui.ctx());
     }
     // workspace name (caps)
-    let ws = crate::i18n::to_uppercase(crate::i18n::t(&app.ui.workspace));
+    let ws = if app.ui.show_workspace_label { crate::i18n::to_uppercase(crate::i18n::t(&app.ui.workspace)) } else { String::new() };
     let wg = p.layout_no_wrap(ws.clone(), Tokens::ui(11.0), t.text_dim);
     let wr = Rect::from_min_size(pos2(rx - wg.size().x + 10.0, rect.center().y - 10.0), vec2(wg.size().x + 8.0, 20.0));
     let wresp = ui.interact(wr, egui::Id::unique("hdr-ws-name"), Sense::click());
@@ -185,6 +185,8 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
                         }
                     }
                     ui.separator();
+                    let label_on = ui.checkbox(&mut app.ui.show_workspace_label, tl!("Show Workspace Label"));
+                    app.auto.add_response("header.workspaces.showLabel", &label_on, "Show Workspace Label");
                     // the actions of Window ▸ Workspaces, as in Premiere's workspace menu
                     let actions = [
                         ("reset", tl!("Reset to Saved Layout")),

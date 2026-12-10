@@ -501,6 +501,8 @@ pub struct UiState {
     /// while editing. An app that embeds FilmCraft can show it.
     #[serde(default)]
     pub show_status_bar: bool,
+    /// The workspace's name in the header (Workspaces menu ▸ Show Workspace Label).
+    pub show_workspace_label: bool,
     pub dark: bool,
     /// Color Grading scopes visible in the Program monitor area.
     pub show_scopes: bool,
@@ -1071,6 +1073,7 @@ impl Default for UiState {
             show_menu_bar: true,
             show_header: true,
             show_status_bar: true,
+            show_workspace_label: true,
             dark: true,
             show_scopes: false,
             status: String::new(),

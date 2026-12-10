@@ -478,3 +478,18 @@ fn the_header_workspace_menu_saves_resets_and_opens_the_dialogs() {
     assert!(matches!(d.app().ui.workspace_dialog, Some(WorkspaceDialog::Edit { .. })), "Edit Workspaces… opens its dialog");
     let _ = std::fs::remove_dir_all(&data);
 }
+
+/// Spec 1.7: the workspace menu has "Show Workspace Label"; turning it off removes the name from the
+/// header (its box shrinks), turning it on brings it back.
+#[test]
+fn show_workspace_label_toggle_hides_the_name() {
+    let mut d = Driver::demo();
+    d.frames(3);
+    let wide = d.expect_rect("header.workspaceName")[2];
+    d.click("header.workspaceName");
+    d.frames(2);
+    d.click("header.workspaces.showLabel");
+    d.frames(3);
+    let narrow = d.expect_rect("header.workspaceName")[2];
+    assert!(narrow < wide, "the name takes less room without its label: {narrow} vs {wide}");
+}
