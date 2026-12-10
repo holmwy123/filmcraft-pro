@@ -856,3 +856,16 @@ fn elements_answer_promptly_once_the_timeline_is_at_rest() {
         assert!(n <= 3, "ui.elements took {n} frames at rest after zooming to {pps} px/s");
     }
 }
+
+/// Spec 17.2: the Program monitor's settings menu has "Show Dropped Frame Indicator"; ticking it puts
+/// a light beside the wrench (it is not there before).
+#[test]
+fn program_monitor_dropped_frame_light_is_opt_in() {
+    let mut d = Driver::demo();
+    d.frames(3);
+    assert!(d.try_rect("program.droppedLight").is_none(), "off by default");
+    d.click("program.settings");
+    d.click("program.settings.droppedLight");
+    d.frames(3);
+    assert!(d.try_rect("program.droppedLight").is_some(), "the light shows once ticked");
+}

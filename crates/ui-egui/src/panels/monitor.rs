@@ -548,6 +548,17 @@ fn controls_row(
     let wresp = ui.interact(wr, egui::Id::unique((prefix, "wrench")), Sense::click());
     icons::paint(ui.painter(), wr.shrink(4.0), Icon::Wrench, if wresp.hovered() { t.tab_text_active } else { t.icon });
     app.auto.add(&format!("{prefix}.settings"), wr, "Settings");
+    if which == Which::Program && monitor_view::view_mut(app, which).show_dropped_light {
+        // green while every frame has been shown; yellow once playback has dropped some
+        let dropped = app.playback.meter.dropped;
+        let c = pos2(wr.max.x + 12.0, wr.center().y);
+        let col = if dropped == 0 { Color32::from_rgb(0x3c, 0xc0, 0x5a) } else { Color32::from_rgb(0xe8, 0xc0, 0x30) };
+        ui.painter().circle_filled(c, 4.0, col);
+        let lr = Rect::from_center_size(c, vec2(12.0, 12.0));
+        let tip = if dropped == 0 { tl!("No frames dropped").to_string() } else { tlf!("{n} frames dropped", n = dropped) };
+        app.auto.add(&format!("{prefix}.droppedLight"), lr, &tip);
+        ui.interact(lr, egui::Id::unique((prefix, "droppedLight")), Sense::hover()).on_hover_text(tip);
+    }
     // stays open while options are toggled; a choice (a display mode, a resolution, an action) or a
     // click outside closes it
     egui::Popup::menu(&wresp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
@@ -556,7 +567,11 @@ fn controls_row(
         let mv = monitor_view::view_mut(app, which);
         ui.checkbox(&mut mv.safe_margins, tl!("Safe Margins"));
         ui.checkbox(&mut mv.center_crosshair, tl!("Center Crosshair"));
+        let dropped_row = (which == Which::Program).then(|| ui.checkbox(&mut mv.show_dropped_light, tl!("Show Dropped Frame Indicator")));
         ui.checkbox(&mut mv.show_transport, tl!("Show Transport Controls"));
+        if let Some(r) = dropped_row {
+            app.auto.add_response("program.settings.droppedLight", &r, "Show Dropped Frame Indicator");
+        }
         if which == Which::Source {
             let mut looping = app.source_playback.clock.looping;
             let response = ui.checkbox(&mut looping, tl!("Loop marked range"));

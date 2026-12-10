@@ -330,6 +330,8 @@ pub struct MonitorView {
     pub safe_margins: bool,
     /// Centre Crosshair: two lines through the middle of the frame, to line things up on (FilmCraft Pro).
     pub center_crosshair: bool,
+    /// Program monitor: a small light beside the settings button, green until frames drop in playback.
+    pub show_dropped_light: bool,
     /// Transparency Grid: a checkerboard behind the picture shows its transparent areas.
     pub transparency_grid: bool,
     pub show_transport: bool,
@@ -359,6 +361,7 @@ impl Default for MonitorView {
             time_zoom: None,
             safe_margins: false,
             center_crosshair: false,
+            show_dropped_light: false,
             transparency_grid: false,
             show_transport: true,
             // Optional buttons (Loop, Go to Previous/Next Edit Point) are available from the editor
