@@ -69,11 +69,17 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
         if open_section(ui, app, &e, "Basic Correction", "basic_on", "basic", &mut sections) {
             lut_combo(ui, app, &e, "input_lut", tl!("Input LUT"), true, &mut lut_actions);
             auto_controls(ui, app, (&e, mt, clip, idx), &mut actions, &mut auto_rows);
-            sub(ui, &t, tl!("Color"));
-            slider(ui, &e, mt, "temperature", tl!("Temperature"), Some(Gradient::Temp), &t, &mut actions, clip, idx);
-            slider(ui, &e, mt, "tint", tl!("Tint"), Some(Gradient::Tint), &t, &mut actions, clip, idx);
-            slider(ui, &e, mt, "saturation", tl!("Saturation"), None, &t, &mut actions, clip, idx);
-            sub(ui, &t, tl!("Light"));
+            if fold(ui, app, &t, tl!("Color"), "color") {
+                for (id, label, grad) in [
+                    ("temperature", tl!("Temperature"), Some(Gradient::Temp)),
+                    ("tint", tl!("Tint"), Some(Gradient::Tint)),
+                    ("saturation", tl!("Saturation"), None),
+                ] {
+                    let r = slider(ui, &e, mt, id, label, grad, &t, &mut actions, clip, idx);
+                    auto_rows.push((format!("lumetri.param.{id}"), r, label));
+                }
+            }
+            let light_open = fold(ui, app, &t, tl!("Light"), "light");
             for (id, label) in [
                 ("exposure", tl!("Exposure")),
                 ("contrast", tl!("Contrast")),
@@ -81,7 +87,10 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
                 ("shadows", tl!("Shadows")),
                 ("whites", tl!("Whites")),
                 ("blacks", tl!("Blacks")),
-            ] {
+            ]
+            .into_iter()
+            .filter(|_| light_open)
+            {
                 let r = slider(ui, &e, mt, id, label, None, &t, &mut actions, clip, idx);
                 auto_rows.push((format!("lumetri.param.{id}"), r, label));
             }
@@ -515,6 +524,22 @@ fn auto_controls(
 fn sub(ui: &mut egui::Ui, t: &Tokens, name: &str) {
     ui.add_space(4.0);
     ui.label(egui::RichText::new(name).color(t.text).strong().size(12.0));
+}
+
+/// A fold-away sub-heading inside a section (Basic Correction's Color and Light): an arrow and the
+/// name, click to fold. Open by default; the state is kept per name for the session.
+fn fold(ui: &mut egui::Ui, app: &mut FilmcraftApp, t: &Tokens, name: &str, key: &str) -> bool {
+    let id = egui::Id::unique(format!("lumetri-fold-{key}"));
+    let open = ui.ctx().data(|d| d.get_temp::<bool>(id)).unwrap_or(true);
+    ui.add_space(4.0);
+    let text = format!("{} {}", if open { "▾" } else { "▸" }, name);
+    let r = ui.add(egui::Label::new(egui::RichText::new(text).color(t.text).strong().size(12.0)).sense(egui::Sense::click()));
+    app.auto.add_response(&format!("lumetri.fold.{key}"), &r, name);
+    if r.clicked() {
+        ui.ctx().data_mut(|d| d.insert_temp(id, !open));
+        return !open;
+    }
+    open
 }
 
 #[derive(Clone, Copy)]

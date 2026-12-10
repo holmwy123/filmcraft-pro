@@ -639,3 +639,23 @@ fn basic_correction_has_auto_reset_and_intensity() {
     let intensity = d.ok("ui.elements", json!({"prefix": "lumetri.autoIntensity"}));
     assert_eq!(intensity[0]["enabled"], json!(false), "Reset greys Intensity again");
 }
+
+/// Spec 17.2: the Color and Light sub-headings in Basic Correction fold away; folding Light hides
+/// its sliders and leaves Color's.
+#[test]
+fn basic_correction_color_and_light_fold_away() {
+    let mut d = Driver::demo();
+    d.ok("ui.set", json!({"workspace": "Color"}));
+    d.frames(3);
+    select_first_clip(&mut d);
+    d.ok("ui.set", json!({"focused": "LumetriColor"}));
+    d.frames(4);
+    assert!(d.element("lumetri.param.exposure").is_some(), "Light open by default");
+    d.click("lumetri.fold.light");
+    d.frames(3);
+    assert!(d.element("lumetri.param.exposure").is_none(), "folded Light hides Exposure");
+    assert!(d.element("lumetri.param.temperature").is_some(), "Color unaffected");
+    d.click("lumetri.fold.light");
+    d.frames(3);
+    assert!(d.element("lumetri.param.exposure").is_some(), "opens again");
+}
