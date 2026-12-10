@@ -138,3 +138,22 @@ fn the_clip_menu_scrolls_on_a_short_screen() {
     let r = d.rect(last);
     assert!(r[1] >= 0.0 && r[1] + r[3] <= height, "Join Through Edits scrolled into view: {r:?}");
 }
+
+/// 17.8: the clip menu opens with its top-left at the pointer (moving only as far as keeps it on
+/// screen), not with its bottom there, and offers the audio and time items.
+#[test]
+fn the_clip_menu_opens_at_the_pointer_and_has_audio_and_time_items() {
+    let mut d = Driver::with_height(1400.0);
+    let (_, b) = d.cut_on_v1();
+    let clip = d.rect(&format!("timeline.clip.{}", b.0));
+    let px = clip[0] + clip[2] * 0.5;
+    d.right_click(b, 0.5);
+    for id in ["edit.cut", "clip.audioGain", "clip.audioChannels", "clip.rename", "clip.makeSubclip"] {
+        assert!(d.has(&format!("timeline.clipMenu.{id}")), "{id}");
+    }
+    assert!(d.has("timeline.clipMenu.clip.timeInterpolation"));
+    let cut = d.rect("timeline.clipMenu.edit.cut");
+    assert!((cut[0] - px).abs() < 40.0, "left edge at the pointer: {cut:?} vs {px}");
+    let last = d.rect("timeline.clipMenu.sequence.joinThroughEdits");
+    assert!(cut[1] >= 0.0 && last[1] + last[3] <= 1400.0, "moved only as far as keeps it on screen: {cut:?} {last:?}");
+}

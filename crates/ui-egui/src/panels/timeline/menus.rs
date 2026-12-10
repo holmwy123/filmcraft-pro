@@ -41,6 +41,8 @@ pub(crate) const CLIP_MENU: &[&[(&str, &str)]] = &[
         ("Ripple Delete", "edit.rippleDelete"),
     ],
     &[("Edit Original", "edit.editOriginal"), ("Replace With Clip From Source Monitor", "clip.replaceFromSource")],
+    &[("Audio Gain…", "clip.audioGain"), ("Audio Channels…", "clip.audioChannels"), ("Time Interpolation", "clip.timeInterpolation")],
+    &[("Rename…", "clip.rename"), ("Make Subclip…", "clip.makeSubclip")],
     &[
         ("Enable", "clip.enable"),
         ("Link", "clip.link"),
@@ -297,6 +299,30 @@ pub(super) fn multicam_menu(app: &mut FilmcraftApp, ui: &mut egui::Ui, picked: &
     });
     if let Some((cmd, params)) = run {
         if let Err(e) = app.session.execute(cmd, params) {
+            app.ui.status = e.to_string();
+        }
+        ui.close();
+    }
+}
+
+/// The clip menu's Time Interpolation submenu: how the selected clips fill the frames a speed
+/// change leaves between source frames.
+pub(super) fn time_interpolation_menu(app: &mut FilmcraftApp, ui: &mut egui::Ui, any_selected: bool) {
+    let mut run: Option<&str> = None;
+    ui.add_enabled_ui(any_selected, |ui| {
+        let r = ui.menu_button(tl!("Time Interpolation"), |ui| {
+            for (label, mode) in [(tl!("Frame Sampling"), "frameSampling"), (tl!("Frame Blending"), "frameBlending"), (tl!("Optical Flow"), "opticalFlow")] {
+                let r = ui.add_enabled(app.session.is_enabled("clip.setTimeInterpolation"), egui::Button::new(label));
+                app.auto.add(&format!("timeline.clipMenu.timeInterpolation.{mode}"), r.rect, label);
+                if r.clicked() {
+                    run = Some(mode);
+                }
+            }
+        });
+        app.auto.add("timeline.clipMenu.clip.timeInterpolation", r.response.rect, "Time Interpolation");
+    });
+    if let Some(mode) = run {
+        if let Err(e) = app.session.execute("clip.setTimeInterpolation", json!({"mode": mode})) {
             app.ui.status = e.to_string();
         }
         ui.close();

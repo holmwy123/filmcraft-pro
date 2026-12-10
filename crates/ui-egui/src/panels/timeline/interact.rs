@@ -1,6 +1,6 @@
 use super::clips::paint_hatch;
 use super::layout::{Layout, max_scroll, min_pps, new_track_at};
-use super::menus::{CLIP_MENU, EditPointTarget, edit_point_menu, gap_menu, marker_menu, multicam_menu, ruler_menu};
+use super::menus::{CLIP_MENU, EditPointTarget, edit_point_menu, gap_menu, marker_menu, multicam_menu, ruler_menu, time_interpolation_menu};
 use super::snap::{snap, snap_playhead, snap_transition};
 use super::{
     Align2, ClipId, Color32, CursorIcon, Drag, EdgeKind, FilmcraftApp, Grab, HashMap, Hit, MarkerId, MarqueeAnchor, Pos2, Pressed, Rect, Sense, Sequence,
@@ -1478,7 +1478,11 @@ pub(super) fn interact(app: &mut FilmcraftApp, ui: &mut egui::Ui, seq: &Sequence
     resp.context_menu(|ui| {
         // a long menu scrolls instead of running off the bottom of the screen (#2852)
         let max_height = (ui.ctx().content_rect().height() - 16.0).max(0.0);
-        egui::ScrollArea::vertical().id_salt("clip-menu-scroll").max_height(max_height).min_scrolled_height(max_height).show(ui, |ui| {
+        // The area is as tall as its content was last frame (up to the screen), so the popup knows its
+        // size and opens with its top-left at the pointer, moving only as far as keeps it on screen.
+        let height_id = egui::Id::new("clip-menu-content-height");
+        let known: f32 = ui.ctx().data(|d| d.get_temp(height_id)).unwrap_or(0.0);
+        let scroll = egui::ScrollArea::vertical().id_salt("clip-menu-scroll").max_height(max_height).min_scrolled_height(known.min(max_height)).show(ui, |ui| {
             ui.set_min_width(220.0);
             if let Some(marker) = ctx.data(|d| d.get_temp::<Option<MarkerId>>(marker_menu_id)).flatten() {
                 marker_menu(app, &ctx, ui, marker);
@@ -1527,6 +1531,10 @@ pub(super) fn interact(app: &mut FilmcraftApp, ui: &mut egui::Ui, seq: &Sequence
                         });
                         continue;
                     }
+                    if cmd == "clip.timeInterpolation" {
+                        time_interpolation_menu(app, ui, !sel.is_empty());
+                        continue;
+                    }
                     if cmd == "clip.multicam" {
                         multicam_menu(app, ui, &picked);
                         continue;
@@ -1559,6 +1567,7 @@ pub(super) fn interact(app: &mut FilmcraftApp, ui: &mut egui::Ui, seq: &Sequence
                 }
             }
         });
+        ui.ctx().data_mut(|d| d.insert_temp(height_id, scroll.content_size.y));
     });
 
     drop_targets(app, ui, seq, layout);
