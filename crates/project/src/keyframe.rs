@@ -152,6 +152,12 @@ pub struct Keyframe {
     pub out_influence: f64,
     #[serde(default = "default_influence")]
     pub in_influence: f64,
+    /// Speed (units per second, along the direction of the change) the value has as it leaves / reaches
+    /// this keyframe on an eased leg. 0 is a plain ease. Only a one-number parameter uses it.
+    #[serde(default)]
+    pub out_speed: f64,
+    #[serde(default)]
+    pub in_speed: f64,
 }
 
 /// The longest a keyframe's temporal leg may be, as a share of the distance to its neighbour: all of
@@ -166,7 +172,15 @@ fn default_influence() -> f64 {
 
 impl Keyframe {
     pub fn new(time: Tick, value: ParamValue) -> Self {
-        Self { time, value, interp: Interpolation::Linear, out_influence: default_influence(), in_influence: default_influence() }
+        Self {
+            time,
+            value,
+            interp: Interpolation::Linear,
+            out_influence: default_influence(),
+            in_influence: default_influence(),
+            out_speed: 0.0,
+            in_speed: 0.0,
+        }
     }
 }
 
@@ -276,9 +290,10 @@ impl Param {
         }
         let span = (b.time - a.time).0 as f64;
         let u = (t - a.time).0 as f64 / span;
-        let e = ease(a, b, u);
         let ca = a.value.components();
         let cb = b.value.components();
+        let secs = span / filmcraft_time::TICKS_PER_SECOND as f64;
+        let e = ease(a, b, u, if ca.len() == 1 && cb.len() == 1 { Some((cb[0] - ca[0], secs)) } else { None });
         if ca.len() != cb.len() {
             // e.g. mask paths with different vertex counts: hold
             return a.value.clone();
@@ -348,7 +363,7 @@ impl Param {
             return va;
         }
         let u = (t - a.time).0 as f64 / (b.time - a.time).0 as f64;
-        va + (vb - va) * ease(a, b, u)
+        va + (vb - va) * ease(a, b, u, Some((vb - va, (b.time - a.time).0 as f64 / filmcraft_time::TICKS_PER_SECOND as f64)))
     }
 
     pub fn vec2_at(&self, t: Tick) -> Vec2 {
@@ -365,7 +380,9 @@ impl Param {
 }
 
 /// Temporal easing for u∈[0,1] between two keyframes (1D cubic Bezier in time/value space).
-fn ease(a: &Keyframe, b: &Keyframe, u: f64) -> f64 {
+/// `span` is the change of a one-number parameter over the segment and the segment's length in
+/// seconds; with it the legs' speeds tilt the control points.
+fn ease(a: &Keyframe, b: &Keyframe, u: f64, span: Option<(f64, f64)>) -> f64 {
     let out_ease = matches!(a.interp, Interpolation::Bezier | Interpolation::AutoBezier | Interpolation::ContinuousBezier | Interpolation::EaseOut);
     let in_ease = matches!(b.interp, Interpolation::Bezier | Interpolation::AutoBezier | Interpolation::ContinuousBezier | Interpolation::EaseIn)
         || matches!(a.interp, Interpolation::Bezier | Interpolation::ContinuousBezier);
@@ -374,9 +391,14 @@ fn ease(a: &Keyframe, b: &Keyframe, u: f64) -> f64 {
     }
     // Control points in normalized (time, value) space; flat handles = ease (velocity 0).
     let x1 = if out_ease { a.out_influence.clamp(0.01, MAX_INFLUENCE) } else { 1.0 / 3.0 };
-    let y1 = if out_ease { 0.0 } else { 1.0 / 3.0 };
+    // a control point's height follows from the speed: the slope there is 3 (y1 - 0) / (3 x1 gap)
+    let tilt = |speed: f64, influence: f64| match span {
+        Some((delta, secs)) if delta.abs() > 1e-12 => speed * influence * secs / delta.abs(),
+        _ => 0.0,
+    };
+    let y1 = if out_ease { tilt(a.out_speed, x1) } else { 1.0 / 3.0 };
     let x2 = if in_ease { 1.0 - b.in_influence.clamp(0.01, MAX_INFLUENCE) } else { 2.0 / 3.0 };
-    let y2 = if in_ease { 1.0 } else { 2.0 / 3.0 };
+    let y2 = if in_ease { 1.0 - tilt(b.in_speed, 1.0 - x2) } else { 2.0 / 3.0 };
     cubic_bezier_y_for_x(x1, y1, x2, y2, u)
 }
 
@@ -461,6 +483,45 @@ mod tests {
         assert!(sharp.f64_at(Tick(150)) < soft.f64_at(Tick(150)));
         let step = |p: &Param| p.f64_at(Tick(520)) - p.f64_at(Tick(480));
         assert!(step(&sharp) > step(&soft));
+    }
+
+    fn eased(out_infl: f64, in_infl: f64, out_speed: f64, in_speed: f64) -> Param {
+        let mut p = Param::new(ParamValue::Float(0.0));
+        p.toggle_animation(Tick(0));
+        p.set_at(Tick::from_seconds_f64(1.0), ParamValue::Float(100.0));
+        for k in &mut p.keyframes {
+            k.interp = Interpolation::Bezier;
+        }
+        p.keyframes[0].out_influence = out_infl;
+        p.keyframes[1].in_influence = in_infl;
+        p.keyframes[0].out_speed = out_speed;
+        p.keyframes[1].in_speed = in_speed;
+        p
+    }
+
+    /// Both legs at 100 % make a tall narrow speed spike: the peak is far above twice the average.
+    #[test]
+    fn full_influence_both_ways_is_a_sharp_spike() {
+        let p = eased(1.0, 1.0, 0.0, 0.0);
+        let sec = Tick::from_seconds_f64(1.0).0;
+        let speeds: Vec<f64> = (0..1000).map(|i| (p.f64_at(Tick((i + 1) * sec / 1000)) - p.f64_at(Tick(i * sec / 1000))) * 1000.0).collect();
+        let average = 100.0;
+        let peak = speeds.iter().cloned().fold(0.0, f64::max);
+        assert!(peak > 2.0 * average, "peak {peak}");
+        assert!(speeds.iter().all(|v| *v >= -1e-6), "the value never goes backwards");
+    }
+
+    /// A leg's speed lifts the curve off a flat start: with the same influence it moves earlier.
+    #[test]
+    fn a_leg_speed_tilts_the_ease() {
+        let flat = eased(1.0 / 3.0, 1.0 / 3.0, 0.0, 0.0);
+        let tilted = eased(1.0 / 3.0, 1.0 / 3.0, 60.0, 0.0);
+        let early = Tick::from_seconds_f64(0.1);
+        assert!(tilted.f64_at(early) > flat.f64_at(early));
+        // the start of the tilted ease runs at about its speed (units per second)
+        let dt = Tick::from_seconds_f64(0.001);
+        let slope = (tilted.f64_at(dt) - tilted.f64_at(Tick(0))) / 0.001;
+        assert!((slope - 60.0).abs() < 6.0, "{slope}");
     }
 
     #[test]

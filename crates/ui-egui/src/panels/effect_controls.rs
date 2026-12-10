@@ -123,6 +123,41 @@ fn graph_drag_offset(ui: &egui::Ui, response: &egui::Response, previous: egui::V
     }
 }
 
+/// Dragging a leg of a Linear keyframe makes it that ease: the interpolation change that goes with it.
+fn push_leg_interpolation(actions: &mut Vec<(String, Value)>, k: &filmcraft_project::Keyframe, out: bool, target: &Value) {
+    let now = leg_interp(k.interp, out);
+    if now == k.interp {
+        return;
+    }
+    let name = match now {
+        filmcraft_project::Interpolation::EaseOut => "easeOut",
+        filmcraft_project::Interpolation::EaseIn => "easeIn",
+        _ => "bezier",
+    };
+    let mut params = target.clone();
+    params["interpolation"] = json!(name);
+    actions.push(("effects.setInterpolation".into(), params));
+}
+
+/// Units per second a vertical pixel of the velocity graph stands for (its half height is `vmax`).
+fn vmax_per_px(vmax: f64, height: f32) -> f32 {
+    (vmax / f64::from((height / 2.0).max(1.0))) as f32
+}
+
+/// Where an ease handle's tip is drawn. A handle is drawn at half its true length, so that at 100 %
+/// its tip is exactly midway to the neighbouring keyframe and two handles never visibly pass each
+/// other; the curve itself still uses the true influence.
+pub(crate) fn handle_tip_x(key_x: f32, seg: f32, influence: f32, side: f32) -> f32 {
+    key_x + side * influence.clamp(0.0, 1.0) * seg / 2.0
+}
+
+/// The influence a drag gives a handle: the pointer's distance from the keyframe against half the
+/// gap, held between 1 % and 100 %. Past the midpoint the handle stays pinned at 100 %.
+pub(crate) fn influence_after_drag(influence: f32, seg: f32, moved_towards_neighbour: f32) -> f32 {
+    let half = (seg / 2.0).max(1.0);
+    ((influence * half + moved_towards_neighbour) / half).clamp(0.01, filmcraft_project::keyframe::MAX_INFLUENCE as f32)
+}
+
 // A captured dock press may swallow Escape without ending egui's drag.
 fn graph_drag_cancelled(ui: &egui::Ui, response: &egui::Response) -> bool {
     let id = response.id.with("graph-drag-cancelled");
@@ -1176,10 +1211,13 @@ fn keyframe_menu(
             }?;
             param.keyframes.iter().find(|k| k.time == target.time).cloned()
         });
-        let (o, i): (f64, f64) = key.map_or((1.0 / 3.0, 1.0 / 3.0), |k| (k.out_influence, k.in_influence));
+        let (o, i): (f64, f64) = key.as_ref().map_or((1.0 / 3.0, 1.0 / 3.0), |k| (k.out_influence, k.in_influence));
+        let (os, is): (f64, f64) = key.as_ref().map_or((0.0, 0.0), |k| (k.out_speed, k.in_speed));
         let mut p = params.clone();
         p["outPct"] = json!((o * 1000.0).round() / 10.0);
         p["inPct"] = json!((i * 1000.0).round() / 10.0);
+        p["outSpeed"] = json!((os * 100.0).round() / 100.0);
+        p["inSpeed"] = json!((is * 100.0).round() / 100.0);
         app.ui.extras.dialog = Some(crate::state::ClipDialogDraft { command: "effects.setKeyframe".into(), params: p, info: json!({}), error: String::new() });
         ui.close();
     }
@@ -1774,7 +1812,9 @@ pub(crate) fn graph_rows(
             }
         })
         .collect();
-    let vmax = vel.iter().filter(|v| v.is_finite()).fold(1e-6f64, |a, v| a.max(v.abs())) * 1.15;
+    // the legs' speeds count too, so a tall handle fits (as they were before a drag in progress)
+    let speeds: Vec<f64> = if curves == 1 { param_now.keyframes.iter().flat_map(|k| [k.out_speed, k.in_speed]).collect() } else { Vec::new() };
+    let vmax = vel.iter().filter(|v| v.is_finite()).chain(speeds.iter()).fold(1e-6f64, |a, v| a.max(v.abs())) * 1.15;
     let varea = Rect::from_min_max(pos2(lane.min.x, velr.min.y + 2.0), pos2(lane.max.x, velr.max.y - 4.0));
     p.rect_filled(varea, 0.0, t.keyframe_plot_bg);
     let vy = |v: f64| varea.center().y - (v / vmax) as f32 * varea.height() / 2.0;
@@ -1798,7 +1838,7 @@ pub(crate) fn graph_rows(
     p.text(pos2(velr.max.x - 30.0, varea.max.y - 6.0), Align2::RIGHT_CENTER, format!("-{vmax:.1}"), Tokens::ui(10.0), t.text_dim);
     let p = p.clone();
     // keyframes + handles
-    draw_graph_keyframes(app, ui, &p, clip, idx, mask, pd, param_now, it, lane, lo, hi, area, varea, actions, keys);
+    draw_graph_keyframes(app, ui, &p, clip, idx, mask, pd, param_now, it, lane, lo, hi, area, varea, vmax, actions, keys);
 }
 
 /// FilmCraft Pro: the interpolation a keyframe takes when one of its legs is dragged, so a Linear
@@ -1863,11 +1903,13 @@ fn live_param(
         {
             let hid = id.with(if side > 0.0 { "out" } else { "in" });
             let hdx: f32 = ui.data(|d| d.get_temp(hid)).unwrap_or(0.0);
-            let Some(nb) = nb.filter(|_| hdx != 0.0) else { continue };
+            let hds: f64 = ui.data(|d| d.get_temp(hid.with("ds"))).unwrap_or(0.0);
+            let Some(nb) = nb.filter(|_| hdx != 0.0 || hds != 0.0) else { continue };
             let seg = (x_of(lane_fraction(it, nb)) - x_of(f)).abs().max(1.0);
             let k = &mut live.keyframes[i];
-            let infl = if side > 0.0 { &mut k.out_influence } else { &mut k.in_influence };
-            *infl = (((*infl as f32 * seg + hdx * side) / seg) as f64).clamp(0.01, filmcraft_project::keyframe::MAX_INFLUENCE);
+            let (infl, speed) = if side > 0.0 { (&mut k.out_influence, &mut k.out_speed) } else { (&mut k.in_influence, &mut k.in_speed) };
+            *infl = f64::from(influence_after_drag(*infl as f32, seg, hdx * side));
+            *speed = (*speed + hds).max(0.0);
             k.interp = leg_interp(k.interp, side > 0.0);
         }
     }
@@ -1904,6 +1946,7 @@ fn draw_graph_keyframes(
     hi: f64,
     area: Rect,
     varea: Rect,
+    vmax: f64,
     actions: &mut Vec<(String, Value)>,
     keys: &mut Interaction,
 ) {
@@ -1962,54 +2005,58 @@ fn draw_graph_keyframes(
                 let (true, Some(nb)) = (on, nb) else { continue };
                 let seg = (x_of(to_f(nb.time) + pend(nb.time, keys)) - c.x).abs();
                 let infl = if side > 0.0 { k.out_influence } else { k.in_influence } as f32;
+                let speed0 = if side > 0.0 { k.out_speed } else { k.in_speed };
                 let hid = id.with(if side > 0.0 { "out" } else { "in" });
                 let hdx: f32 = ui.data(|d| d.get_temp(hid)).unwrap_or(0.0);
-                // a leg stops at the neighbouring keyframe (100 % influence) and sticks there until the
-                // pointer is back inside the range
-                let hx = c.x + side * (infl * seg + hdx * side).clamp(seg * 0.01, seg * filmcraft_project::keyframe::MAX_INFLUENCE as f32);
-                // FilmCraft Pro: as in Premiere the ease handles sit on the velocity graph's centre
-                // axis and move only sideways, so they never change the keyframe's value.
+                let hds: f64 = ui.data(|d| d.get_temp(hid.with("ds"))).unwrap_or(0.0);
+                // drawn at half its length: at 100 % the tip is midway to the neighbour, so two handles
+                // never visibly pass each other; past the midpoint it stays pinned there
+                let shown = influence_after_drag(infl, seg, hdx * side);
+                let hx = handle_tip_x(c.x, seg, shown, side);
+                // the handle's height is the speed (units per second) on the velocity graph; only a
+                // one-number parameter has one
+                let scalar = comps.len() == 1;
+                let speed_now = if scalar { (speed0 + hds).max(0.0) } else { 0.0 };
                 let kp = pos2(c.x, varea.center().y);
-                let hp = pos2(hx, kp.y);
+                let hp = pos2(hx, (varea.center().y - (speed_now / vmax) as f32 * varea.height() / 2.0).max(varea.min.y));
                 p.line_segment([kp, hp], Stroke::new(1.5, t.accent));
                 p.circle_filled(hp, 2.0, t.accent);
                 let hr = ui.interact(Rect::from_center_size(hp, vec2(10.0, 10.0)), hid.with("h"), Sense::drag());
                 let cancelled = graph_drag_cancelled(ui, &hr);
                 if hr.dragged_by(egui::PointerButton::Primary) && !cancelled {
-                    let nx = graph_drag_offset(ui, &hr, vec2(hdx, 0.0)).x;
-                    ui.data_mut(|d| d.insert_temp(hid, nx));
-                    // the influence and the speed at the key (an ease leg is flat: 0) while dragging
-                    let shown = ((infl * seg + nx * side) / seg.max(1.0)).clamp(0.01, filmcraft_project::keyframe::MAX_INFLUENCE as f32);
-                    p.text(
-                        hp + vec2(8.0 * side, -12.0),
-                        if side > 0.0 { Align2::LEFT_BOTTOM } else { Align2::RIGHT_BOTTOM },
-                        tlf!("Influence: {n}%  Speed: {s}", n = format!("{:.1}", shown * 100.0), s = "0"),
-                        Tokens::ui(10.5),
-                        t.hot_text,
-                    );
+                    let moved = graph_drag_offset(ui, &hr, vec2(hdx, -(hds / f64::from(vmax_per_px(vmax, varea.height()))) as f32));
+                    ui.data_mut(|d| d.insert_temp(hid, moved.x));
+                    if scalar {
+                        // dragging up raises the speed, from 0 upward: ds is the change in units / second
+                        let total = (-f64::from(moved.y) * vmax_per_px(vmax, varea.height()) as f64).max(-speed0);
+                        ui.data_mut(|d| d.insert_temp(hid.with("ds"), total));
+                    }
+                    let now_speed = if scalar { (speed0 - f64::from(moved.y) * f64::from(vmax_per_px(vmax, varea.height()))).max(0.0) } else { 0.0 };
+                    let nshown = influence_after_drag(infl, seg, moved.x * side);
+                    hr.clone().show_tooltip_text(tlf!(
+                        "Influence: {n}%  Speed: {s} / second",
+                        n = format!("{:.1}", nshown * 100.0),
+                        s = format!("{now_speed:.2}")
+                    ));
                 }
                 if cancelled {
-                    ui.data_mut(|d| d.remove::<f32>(hid));
+                    ui.data_mut(|d| {
+                        d.remove::<f32>(hid);
+                        d.remove::<f64>(hid.with("ds"));
+                    });
                 } else if hr.drag_stopped_by(egui::PointerButton::Primary) {
-                    ui.data_mut(|d| d.remove::<f32>(hid));
-                    let ni = (((infl * seg + hdx * side) / seg.max(1.0)) as f64).clamp(0.01, filmcraft_project::keyframe::MAX_INFLUENCE);
-                    let key = if side > 0.0 { "outInfluence" } else { "inInfluence" };
-                    actions.push((
-                        "effects.setKeyframe".into(),
-                        with_mask(json!({"clip": clip.0, "effect": idx, "param": pd.id, "mediaTime": k.time.0, key: ni})),
-                    ));
-                    let now = leg_interp(k.interp, side > 0.0);
-                    if now != k.interp {
-                        let name = match now {
-                            filmcraft_project::Interpolation::EaseOut => "easeOut",
-                            filmcraft_project::Interpolation::EaseIn => "easeIn",
-                            _ => "bezier",
-                        };
-                        actions.push((
-                            "effects.setInterpolation".into(),
-                            with_mask(json!({"clip": clip.0, "effect": idx, "param": pd.id, "mediaTime": k.time.0, "interpolation": name})),
-                        ));
+                    ui.data_mut(|d| {
+                        d.remove::<f32>(hid);
+                        d.remove::<f64>(hid.with("ds"));
+                    });
+                    let ni = f64::from(influence_after_drag(infl, seg, hdx * side));
+                    let (ikey, skey) = if side > 0.0 { ("outInfluence", "outSpeed") } else { ("inInfluence", "inSpeed") };
+                    let mut change = json!({"clip": clip.0, "effect": idx, "param": pd.id, "mediaTime": k.time.0, ikey: ni});
+                    if scalar {
+                        change[skey] = json!(speed_now);
                     }
+                    actions.push(("effects.setKeyframe".into(), with_mask(change)));
+                    push_leg_interpolation(actions, k, side > 0.0, &with_mask(json!({"clip": clip.0, "effect": idx, "param": pd.id, "mediaTime": k.time.0})));
                 }
             }
             let marker = Rect::from_center_size(c, vec2(7.0, 7.0));
@@ -2492,6 +2539,58 @@ mod graph_drag_tests {
         d.frame(vec![]);
         assert!(d.param().keyframes[0].out_influence > before.keyframes[0].out_influence, "the handle still eases");
         assert_eq!(d.param().keyframes[0].value, before.keyframes[0].value);
+    }
+
+    /// Handles are drawn at half their length: at 100 % both tips are at the midpoint and they never
+    /// cross, however the influences are set.
+    #[test]
+    fn drawn_handles_meet_at_the_midpoint_and_never_cross() {
+        let (a, b, seg) = (100.0f32, 500.0f32, 400.0f32);
+        let (out, inc) = (handle_tip_x(a, seg, 1.0, 1.0), handle_tip_x(b, seg, 1.0, -1.0));
+        assert!((out - inc).abs() < 1e-3 && (out - 300.0).abs() < 1e-3, "{out} {inc}");
+        for i in 1..=100 {
+            for j in 1..=100 {
+                let (o, n) = (handle_tip_x(a, seg, i as f32 / 100.0, 1.0), handle_tip_x(b, seg, j as f32 / 100.0, -1.0));
+                assert!(o <= n + 1e-3, "{i} {j}");
+            }
+        }
+    }
+
+    /// The pointer's distance from the keyframe against half the gap is the influence; past the
+    /// midpoint it stays pinned at 100 %.
+    #[test]
+    fn a_drag_maps_the_pointer_to_influence_and_pins_at_the_midpoint() {
+        let seg = 400.0;
+        assert!((influence_after_drag(0.0, seg, 100.0) - 0.5).abs() < 1e-5);
+        assert_eq!(influence_after_drag(0.0, seg, 200.0), 1.0);
+        assert_eq!(influence_after_drag(0.0, seg, 5000.0), 1.0);
+        assert!(influence_after_drag(1.0 / 3.0, seg, -5000.0) <= 0.011);
+    }
+
+    /// Dragging a handle up on the speed graph sets the leg's speed (from 0 upward), and past the
+    /// midpoint the influence stays pinned while the speed still follows the pointer.
+    #[test]
+    fn dragging_a_handle_up_sets_its_speed_even_past_the_midpoint() {
+        let mut d = Driver::new();
+        let [_, handle] = d.frame(vec![]);
+        let before = d.param().keyframes[0].clone();
+        assert_eq!(before.out_speed, 0.0);
+        let to = handle + vec2(3000.0, -25.0);
+        d.frame(vec![egui::Event::PointerMoved(handle), button(handle, true)]);
+        d.frame(vec![egui::Event::PointerMoved(to)]);
+        d.frame(vec![button(to, false)]);
+        d.frame(vec![]);
+        let after = d.param().keyframes[0].clone();
+        assert_eq!(after.out_influence, 1.0, "pinned at the whole segment");
+        assert!(after.out_speed > 0.0, "the speed follows the vertical part: {}", after.out_speed);
+        // and dragging down again never goes below 0
+        let [_, handle] = d.frame(vec![]);
+        let down = handle + vec2(0.0, 500.0);
+        d.frame(vec![egui::Event::PointerMoved(handle), button(handle, true)]);
+        d.frame(vec![egui::Event::PointerMoved(down)]);
+        d.frame(vec![button(down, false)]);
+        d.frame(vec![]);
+        assert!(d.param().keyframes[0].out_speed >= 0.0);
     }
 
     /// A leg stops at its neighbouring keyframe however far the pointer goes.

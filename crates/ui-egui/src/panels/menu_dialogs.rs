@@ -915,8 +915,10 @@ pub fn show(app: &mut FilmcraftApp, ctx: &egui::Context) {
             }
             "effects.setKeyframe" => {
                 number(ui, &mut elems, pre, p, "outPct", tl!("Outgoing influence:"), NumberOptions { range: 1.0..=100.0, suffix: " %" });
+                number(ui, &mut elems, pre, p, "outSpeed", tl!("Outgoing speed:"), NumberOptions { range: 0.0..=100000.0, suffix: " / s" });
                 number(ui, &mut elems, pre, p, "inPct", tl!("Incoming influence:"), NumberOptions { range: 1.0..=100.0, suffix: " %" });
-                ui.label(tl!("Speed at the keyframe is 0 for an ease; a higher influence is a sharper ease."));
+                number(ui, &mut elems, pre, p, "inSpeed", tl!("Incoming speed:"), NumberOptions { range: 0.0..=100000.0, suffix: " / s" });
+                ui.label(tl!("A higher influence is a sharper ease; speed is in units per second (one-number parameters)."));
             }
             "transcript.createCaptions" => {
                 radios(ui, &mut elems, pre, p, "lines", tl!("Layout:"), &[("1", tl!("Single line")), ("2", tl!("Double line"))]);

@@ -4533,6 +4533,12 @@ fn keyframe_op(s: &mut Session, p: &Value, op: &str) -> Result<Value> {
                 if let Some(x) = f64_p(p, "outInfluence") {
                     k.out_influence = x.clamp(0.01, filmcraft_project::keyframe::MAX_INFLUENCE);
                 }
+                // speeds are in units per second, from 0 upward
+                for (key, slot) in [("inSpeed", &mut k.in_speed), ("outSpeed", &mut k.out_speed)] {
+                    if let Some(x) = f64_p(p, key).filter(|x| x.is_finite()) {
+                        *slot = x.max(0.0);
+                    }
+                }
             }
             _ => {
                 let at = mtime.unwrap_or(mt_now);
