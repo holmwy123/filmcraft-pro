@@ -270,7 +270,8 @@ fn typed_body(ui: &mut egui::Ui, cx: &mut Ctx, st: &EssentialSound, items: &[Tra
     ui.add_space(10.0);
     for sec in kind.sections() {
         let key = format!("essentialSound:{}", sec.label());
-        let default_open = !matches!(sec, Section::Loudness | Section::Pan | Section::Duration);
+        // Loudness and Repair start folded, as in the reference
+        let default_open = !matches!(sec, Section::Loudness | Section::Repair | Section::Pan | Section::Duration);
         let open = if default_open { !collapsed.contains(&key) } else { expanded.contains(&key) };
         let enabled = sec.key().and_then(|k| st.get(k)).and_then(|v| v.as_bool());
         if section_header(ui, cx, *sec, open, enabled, &key) {
@@ -335,8 +336,9 @@ fn typed_body(ui: &mut egui::Ui, cx: &mut Ctx, st: &EssentialSound, items: &[Tra
 
 fn loudness(ui: &mut egui::Ui, cx: &mut Ctx, st: &EssentialSound, items: &[TrackItem]) {
     let t = cx.t;
+    // the button sits at the right, the match status under it, also right-aligned
     let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::hover());
-    let br = Rect::from_min_size(r.min + vec2(0.0, 2.0), vec2(104.0, 24.0));
+    let br = Rect::from_min_size(pos2(r.max.x - 104.0, r.min.y + 2.0), vec2(104.0, 24.0));
     if button(ui, cx, br, tl!("Auto-Match"), "essentialSound.autoMatch") {
         cx.run("essentialSound.autoMatch", json!({}));
     }
@@ -344,7 +346,8 @@ fn loudness(ui: &mut egui::Ui, cx: &mut Ctx, st: &EssentialSound, items: &[Track
         (Some(m), Some(tg)) => format!("{m:.1} → {tg:.1} LUFS ({:+.1} dB)", st.loudness.gain_db),
         _ => tl!("Not matched yet").to_string(),
     };
-    ui.painter().text(pos2(br.max.x + 10.0, r.center().y), Align2::LEFT_CENTER, text, Tokens::ui(11.5), t.text_dim);
+    let (sr, _) = ui.allocate_exact_size(vec2(ui.available_width(), 18.0), Sense::hover());
+    ui.painter().text(pos2(sr.max.x, sr.center().y), Align2::RIGHT_CENTER, text, Tokens::ui(11.5), t.text_dim);
     if items.len() > 1 {
         ui.label(egui::RichText::new(tlf!("Matches each of the {n} clips on its own.", n = items.len())).color(t.text_faint).size(11.0));
     }

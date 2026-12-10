@@ -62,6 +62,10 @@ fn essential_sound_panel_by_id_and_by_drag() {
     d.click("essentialSound.type.Dialogue");
     assert_eq!(es(&mut d, a1)["type"], "Dialogue");
     d.frames(2);
+    // Repair starts folded; opening it shows its rows
+    assert!(!d.ids("essentialSound.").iter().any(|i| i == "essentialSound.repair.noise.on"), "Repair starts folded");
+    d.click("essentialSound.section.Repair");
+    d.frames(2);
     let ids = d.ids("essentialSound.");
     for id in [
         "essentialSound.clearType",
