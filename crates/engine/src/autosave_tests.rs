@@ -45,7 +45,7 @@ fn discard_fixture(tag: &str) -> (Session, std::path::PathBuf) {
             let dir = d.join(id);
             std::fs::create_dir(&dir).unwrap();
             std::fs::write(dir.join("snapshot.fcproj"), b"retained snapshot").unwrap();
-            autosave::RecoveryCandidate { id: id.into(), dir, meta: Default::default() }
+            autosave::RecoveryCandidate { id: id.into(), dir, meta: Default::default(), deferred: false }
         })
         .collect();
     s.persistence.as_mut().unwrap().candidates = candidates;
@@ -523,5 +523,33 @@ fn project_captured_folder_outside_the_project_is_not_used() {
     .unwrap();
     assert_eq!(crate::voiceover::media_dir(&s, &serde_json::Value::Null, "Captured").unwrap(), inner);
     assert!(s.execute("file.projectSettings.scratchDisks", json!({"captured": "file://192.0.2.1/s/cap"})).is_err());
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// "Not Now" on the recovery prompt is remembered: the next launch does not open the prompt for
+/// that session again, but File ▸ Recover Unsaved Changes still lists and recovers it.
+#[test]
+fn not_now_is_remembered_across_launches() {
+    let d = temp_dir("defer");
+    let mut a = demo();
+    start(&mut a, &d);
+    a.execute("sequence.addEdit", json!({"seconds": 1.5})).unwrap();
+    let rev = a.revision;
+    wait_for("journal", || journaled(&mut a) == rev);
+    a.persistence.take().unwrap().simulate_crash();
+
+    let mut b = Session::default();
+    start(&mut b, &d);
+    assert!(b.recovery_prompt_pending(), "a fresh crash is offered");
+    b.execute("file.deferRecovery", json!({})).unwrap();
+    assert!(!b.recovery_prompt_pending());
+    b.persistence.take().unwrap().simulate_crash();
+
+    let mut c = Session::default();
+    start(&mut c, &d);
+    assert_eq!(c.recovery_candidates().len(), 1, "still listed for File > Recover");
+    assert!(!c.recovery_prompt_pending(), "but the start-up prompt stays shut");
+    c.execute("file.recover", json!({})).unwrap();
+    c.shutdown();
     let _ = std::fs::remove_dir_all(&d);
 }

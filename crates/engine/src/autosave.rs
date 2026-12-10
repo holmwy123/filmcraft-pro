@@ -612,7 +612,12 @@ pub struct RecoveryCandidate {
     pub dir: PathBuf,
     #[serde(flatten)]
     pub meta: JournalMeta,
+    /// The person chose "Not Now" for this session: the startup prompt leaves it alone (File ▸
+    /// Recover Unsaved Changes still lists it).
+    pub deferred: bool,
 }
+
+const DEFERRED: &str = "deferred";
 
 const SNAPSHOT: &str = "snapshot.fcproj";
 const META: &str = "session.json";
@@ -653,7 +658,8 @@ pub fn scan_candidates(data_dir: &Path, skip: Option<&Path>) -> Vec<RecoveryCand
         // Keep the snapshot even when session.json is missing or unreadable: the project
         // is still recoverable. Meta fields fall back to defaults.
         let meta = fs::read(dir.join(META)).ok().and_then(|b| serde_json::from_slice::<JournalMeta>(&b).ok()).unwrap_or_default();
-        out.push(RecoveryCandidate { id: e.file_name().to_string_lossy().into_owned(), dir, meta });
+        let deferred = dir.join(DEFERRED).is_file();
+        out.push(RecoveryCandidate { id: e.file_name().to_string_lossy().into_owned(), dir, meta, deferred });
     }
     out.sort_by(|a, b| b.meta.saved_unix.cmp(&a.meta.saved_unix).then(b.id.cmp(&a.id)));
     out
@@ -664,6 +670,11 @@ pub fn load_candidate(c: &RecoveryCandidate) -> Result<filmcraft_format::Loaded,
     let b = filmcraft_media::reader::read_regular_file_bounded(&c.dir.join(SNAPSHOT), filmcraft_format::MAX_PROJECT_BYTES)
         .map_err(|e| format!("{}: {e}", c.dir.display()))?;
     filmcraft_format::decode(&b).map_err(|e| e.to_string())
+}
+
+/// Remember "Not Now": the session is not offered at the next start.
+pub fn defer_candidate(c: &RecoveryCandidate) -> io::Result<()> {
+    fs::write(c.dir.join(DEFERRED), b"")
 }
 
 pub fn discard_candidate(c: &RecoveryCandidate) -> io::Result<()> {

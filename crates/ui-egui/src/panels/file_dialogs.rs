@@ -95,6 +95,10 @@ pub fn show_recovery(app: &mut FilmcraftApp, ctx: &egui::Context) -> bool {
                         }
                     }
                     if button(app, ui, "recovery.later", tl!("Not Now"), false) {
+                        // remembered, so the next start does not ask again about the same sessions
+                        if let Err(e) = app.session.execute("file.deferRecovery", json!({"all": true})) {
+                            app.ui.status = e.to_string();
+                        }
                         open = false;
                     }
                 });

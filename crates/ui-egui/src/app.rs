@@ -26,7 +26,7 @@ impl FilmcraftApp {
 
     pub(crate) fn with_frames(mut session: Session, frames: Arc<FrameServer>) -> Self {
         session.shortcuts.register_external(menus::external_commands());
-        let recovery = !session.recovery_candidates().is_empty();
+        let recovery = session.recovery_prompt_pending();
         let workspaces =
             session.prefs_path.as_ref().and_then(|p| p.parent()).map(|d| dock::WorkspacePrefs::load(&d.join(dock::WORKSPACES_FILE))).unwrap_or_default();
         let language = i18n::Language::parse(&session.prefs.general.interface_language).unwrap_or_default();

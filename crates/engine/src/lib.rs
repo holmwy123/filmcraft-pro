@@ -775,6 +775,12 @@ impl Session {
         }
     }
 
+    /// Whether the startup prompt should open: some unsaved session has not been put off with
+    /// "Not Now".
+    pub fn recovery_prompt_pending(&self) -> bool {
+        self.recovery_candidates().iter().any(|c| !c.deferred)
+    }
+
     pub fn recovery_candidates(&self) -> &[autosave::RecoveryCandidate] {
         self.persistence.as_ref().map(|p| p.candidates.as_slice()).unwrap_or(&[])
     }

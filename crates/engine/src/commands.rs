@@ -2098,6 +2098,18 @@ fn build() -> Vec<CommandSpec> {
             }
             Ok(json!({"discarded": n}))
         }),
+        cmd!("file.deferRecovery", "Not Now (Unsaved Changes)", [], None, r#"{"id":str?,"all":bool?}"#, has_recovery, |s, p| {
+            let all = bool_p(p, "all").unwrap_or(true);
+            let id = str_p(p, "id");
+            let Some(per) = s.persistence.as_mut() else { return Ok(json!({"deferred": 0})) };
+            let mut n = 0usize;
+            for c in per.candidates.iter_mut().filter(|c| all || id == Some(c.id.as_str())) {
+                crate::autosave::defer_candidate(c).map_err(|e| EngineError::Other(format!("could not remember the choice for {}: {e}", c.id)))?;
+                c.deferred = true;
+                n += 1;
+            }
+            Ok(json!({"deferred": n}))
+        }),
         query!("file.recoveryList", "List Recoverable Sessions", "{}", |s, _| {
             Ok(s.persistence.as_ref().map(|p| p.candidates_json()).unwrap_or_else(|| json!([])))
         }),
