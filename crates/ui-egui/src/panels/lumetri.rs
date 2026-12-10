@@ -681,7 +681,7 @@ fn curve_editor(ui: &mut egui::Ui, e: &EffectInstance, id: &str, hue: bool, col:
     let pts: Vec<[f32; 2]> = e.param(id).and_then(|p| p.value.as_curve().map(|c| c.to_vec())).unwrap_or_default();
     // as wide as the panel (it stayed 260 px wide in a wide panel, #1658), not taller than 420 px
     let w = ui.available_width().max(1.0);
-    let h = if hue { w * 0.45 } else { w }.min(420.0);
+    let h = if hue { w * 0.34 } else { w }.min(420.0);
     let (area, resp) = ui.allocate_exact_size(vec2(w, h), Sense::click_and_drag());
     let p = ui.painter();
     p.rect_filled(area, 0.0, Color32::BLACK);
@@ -825,6 +825,19 @@ fn without_point(pts: &[[f32; 2]], i: usize, hue: bool) -> Option<Vec<[f32; 2]>>
     Some(rest)
 }
 
+/// How much gentler the colour wheels are near their centre: 1.0 is linear.
+const WHEEL_CURVE: f32 = 1.6;
+
+/// The wheel's value for a pointer `distance` from its centre (0..1 of the radius).
+fn wheel_value(distance: f32) -> f32 {
+    distance.clamp(0.0, 1.0).powf(WHEEL_CURVE)
+}
+
+/// Where the puck sits (0..1 of the radius) for a stored wheel `value`: the inverse of [`wheel_value`].
+fn wheel_distance(value: f32) -> f32 {
+    value.clamp(0.0, 1.0).powf(1.0 / WHEEL_CURVE)
+}
+
 /// Colour wheel: hue ring, draggable puck (offset), lightness slider on the left.
 #[allow(clippy::too_many_arguments)]
 fn color_wheel(ui: &mut egui::Ui, e: &EffectInstance, mt: Tick, id: &str, lid: &str, size: f32, t: &Tokens, actions: &mut Actions, clip: ClipId, idx: usize) {
@@ -852,7 +865,11 @@ fn color_wheel(ui: &mut egui::Ui, e: &EffectInstance, mt: Tick, id: &str, lid: &
     p.circle_filled(c, r_in - 1.0, Color32::from_rgb(0x16, 0x16, 0x16));
     p.line_segment([c - vec2(6.0, 0.0), c + vec2(6.0, 0.0)], Stroke::new(1.0, t.text_faint));
     p.line_segment([c - vec2(0.0, 6.0), c + vec2(0.0, 6.0)], Stroke::new(1.0, t.text_faint));
-    let puck = c + vec2(v.x as f32, -v.y as f32) * (r_in - 4.0);
+    // a gentler response: the offset grows with the distance from the centre to the power WHEEL_CURVE,
+    // so small moves near the middle are fine and the rim still reaches the full value
+    let vlen = (v.x as f32).hypot(v.y as f32);
+    let shown = if vlen > 1e-6 { vec2(v.x as f32, v.y as f32) * (wheel_distance(vlen) / vlen) } else { vec2(0.0, 0.0) };
+    let puck = c + vec2(shown.x, -shown.y) * (r_in - 4.0);
     if resp.dragged() {
         // while dragging the ring becomes a filled disc with a crosshair, so the exact spot reads
         p.circle_filled(puck, 6.0, Color32::from_white_alpha(230));
@@ -868,7 +885,8 @@ fn color_wheel(ui: &mut egui::Ui, e: &EffectInstance, mt: Tick, id: &str, lid: &
         let d = (pos - c) / (r_in - 4.0);
         let len = d.length().min(1.0);
         let dir = if d.length() > 1e-6 { d / d.length() } else { d };
-        actions.push(json!({"clip": clip.0, "effect": idx, "param": id, "value": [dir.x * len, -dir.y * len]}));
+        let eased = wheel_value(len);
+        actions.push(json!({"clip": clip.0, "effect": idx, "param": id, "value": [dir.x * eased, -dir.y * eased]}));
     }
     if resp.double_clicked() {
         actions.push(json!({"clip": clip.0, "effect": idx, "param": id, "value": [0.0, 0.0]}));
@@ -936,6 +954,18 @@ fn match_controls(ui: &mut egui::Ui, app: &mut FilmcraftApp, out: &mut Vec<(&'st
 #[cfg(test)]
 mod tests {
     use super::without_point;
+
+    /// A move halfway to the rim changes the value by less than half, the rim reaches the whole value,
+    /// and the puck is drawn back where the pointer put it.
+    #[test]
+    fn the_wheel_is_gentler_near_the_centre() {
+        assert!(super::wheel_value(0.5) < 0.5);
+        assert!((super::wheel_value(1.0) - 1.0).abs() < 1e-6);
+        assert!(super::wheel_value(0.3) < super::wheel_value(0.6));
+        for d in [0.1f32, 0.4, 0.8] {
+            assert!((super::wheel_distance(super::wheel_value(d)) - d).abs() < 1e-4);
+        }
+    }
 
     #[test]
     fn a_curve_point_is_removed_by_position_not_by_list_order() {
