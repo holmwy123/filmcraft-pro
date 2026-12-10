@@ -46,10 +46,16 @@ pub fn preview(app: &FilmcraftApp, clip: ClipId, delta: Tick) -> Option<Arc<Valu
     filmcraft_engine::slip::preview(&app.session, clip, delta).ok().map(Arc::new)
 }
 
-/// The preview of the Slip drag in progress, if one is.
+/// What sliding `clip` by `delta` shows: the same four-up with the clip's own first and last frames
+/// small on top and the neighbours' new last and first frames large below (`timeline.slide`'s clamp).
+pub fn slide_preview(app: &FilmcraftApp, clip: ClipId, delta: Tick) -> Option<Arc<Value>> {
+    filmcraft_engine::slip::slide_preview(&app.session, clip, delta).ok().map(Arc::new)
+}
+
+/// The preview of the Slip or Slide drag in progress, if one is.
 fn current(app: &FilmcraftApp) -> Option<Arc<Value>> {
     match &app.tl.drag {
-        Some(Drag::Slip { preview: Some(p), .. }) => Some(p.clone()),
+        Some(Drag::Slip { preview: Some(p), .. } | Drag::Slide { preview: Some(p), .. }) => Some(p.clone()),
         _ => None,
     }
 }
@@ -63,17 +69,30 @@ pub fn active(app: &FilmcraftApp) -> bool {
 pub fn offset_timecode(app: &FilmcraftApp, info: &Value) -> String {
     // dragging left reads negative, as in the reference: the shown offset is the drag direction, the
     // opposite of the shift of the media under the clip
-    let n = -info["offsetFrames"].as_i64().unwrap_or(0);
+    let n = signed_frames(info);
     let (rate, df) = app.session.active_sequence().map(|q| (q.settings.frame_rate, q.settings.drop_frame)).unwrap_or_default();
     let tc = format_time(rate.tick_of(n.saturating_abs()), rate, df, TimeDisplay::Timecode, 48000);
     format!("{}{tc}", if n < 0 { "-" } else { "+" })
 }
 
+/// The offset as the drag direction reads it: a slip's media shifts the opposite way to the pointer,
+/// a slide moves with it.
+fn signed_frames(info: &Value) -> i64 {
+    let n = info["offsetFrames"].as_i64().unwrap_or(0);
+    if info["slide"].as_bool().unwrap_or(false) { n } else { -n }
+}
+
 /// The slip offset in frames, and whether the media's end holds it back ("Slip: +25 frames").
 fn offset_text(info: &Value) -> (String, bool) {
-    let n = -info["offsetFrames"].as_i64().unwrap_or(0);
+    let n = signed_frames(info);
     let offset = shift_text(n);
-    let text = if n.abs() == 1 { tlf!("Slip: {offset} frame", offset) } else { tlf!("Slip: {offset} frames", offset) };
+    let slide = info["slide"].as_bool().unwrap_or(false);
+    let text = match (slide, n.abs() == 1) {
+        (false, true) => tlf!("Slip: {offset} frame", offset),
+        (false, false) => tlf!("Slip: {offset} frames", offset),
+        (true, true) => tlf!("Slide: {offset} frame", offset),
+        (true, false) => tlf!("Slide: {offset} frames", offset),
+    };
     let at_limit = info["atLimit"].as_bool().unwrap_or(false);
     if at_limit { (format!("{text}  ·  {}", tl!("at the media limit")), true) } else { (text, false) }
 }
@@ -157,7 +176,7 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
     }
     // which clips these are, in the black space between the neighbours
     let gap = Rect::from_min_max(pos2(slots[0].max.x + 12.0, slots[0].min.y), pos2(slots[3].min.x - 12.0, slots[1].min.y));
-    if gap.width() > 40.0 && gap.height() > 24.0 {
+    if gap.width() > 40.0 && gap.height() > 24.0 && !info["slide"].as_bool().unwrap_or(false) {
         let name = |v: &Value| v["name"].as_str().unwrap_or("").to_string();
         let (prev, slipped, next) = (name(sides[0]), name(sides[1]), name(sides[3]));
         let lines = [

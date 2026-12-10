@@ -23,7 +23,7 @@ use serde_json::{Value, json};
 use crate::FilmcraftApp;
 use crate::panels::slip_monitor::{overlay_text, signed_timecode};
 use crate::panels::timeline::{Drag, Layout, Row};
-use crate::panels::trim_monitor::{RIPPLE_RED, paint_bracket, picture};
+use crate::panels::trim_monitor::{RIPPLE_RED, ROLL_YELLOW, paint_bracket, picture};
 use crate::theme::Tokens;
 
 const VIEW_LEFT: u32 = 7;
@@ -34,12 +34,23 @@ pub struct Preview {
     pub outgoing: Value,
     pub incoming: Value,
     pub offset: Tick,
+    /// The trimmed clip's new duration; for a roll the outgoing clip's.
     pub duration: Tick,
+    /// A roll's incoming clip's new duration.
+    pub incoming_duration: Option<Tick>,
+}
+
+/// Red for a regular trim and a roll, yellow for a ripple, as the bracket on the edge.
+fn colour(app: &FilmcraftApp) -> Color32 {
+    match &app.tl.drag {
+        Some(Drag::Trim { mode: filmcraft_edit::TrimMode::Ripple, .. }) => ROLL_YELLOW,
+        _ => RIPPLE_RED,
+    }
 }
 
 /// True while an edge drag replaces the Program monitor with the trim two-up.
 pub fn active(app: &FilmcraftApp) -> bool {
-    matches!(app.tl.drag, Some(Drag::Trim { .. })) && preview(app).is_some()
+    matches!(app.tl.drag, Some(Drag::Trim { .. } | Drag::Roll { .. })) && preview(app).is_some()
 }
 
 /// One side's picture: `it` at timeline time `at`, as the Trim Monitor describes a side.
@@ -62,11 +73,22 @@ fn side(app: &FilmcraftApp, seq: &Sequence, it: &TrackItem, at: Tick) -> Value {
 
 /// The preview of the Trim drag in progress.
 pub fn preview(app: &FilmcraftApp) -> Option<Preview> {
-    let Some(Drag::Trim { clip, edge, delta, .. }) = &app.tl.drag else { return None };
     let seq = app.session.active_sequence()?;
+    let fd = seq.settings.frame_rate.frame_duration();
+    if let Some(Drag::Roll { left, right, delta, .. }) = &app.tl.drag {
+        let (_, l) = seq.find_item(*left)?;
+        let (_, r) = seq.find_item(*right)?;
+        return Some(Preview {
+            outgoing: side(app, seq, l, l.end() + *delta - fd),
+            incoming: side(app, seq, r, r.start + *delta),
+            offset: *delta,
+            duration: l.duration + *delta,
+            incoming_duration: Some(r.duration - *delta),
+        });
+    }
+    let Some(Drag::Trim { clip, edge, delta, .. }) = &app.tl.drag else { return None };
     let (tid, it) = seq.find_item(*clip)?;
     let track = seq.track(tid)?;
-    let fd = seq.settings.frame_rate.frame_duration();
     let touching = |o: &&TrackItem, e: Tick, at_start: bool| o.id != it.id && if at_start { o.start == e } else { o.end() == e };
     let (outgoing, incoming) = match edge {
         Edge::Out => {
@@ -81,17 +103,31 @@ pub fn preview(app: &FilmcraftApp) -> Option<Preview> {
         }
     };
     let duration = if *edge == Edge::Out { it.duration + *delta } else { it.duration - *delta };
-    Some(Preview { outgoing, incoming, offset: *delta, duration })
+    Some(Preview { outgoing, incoming, offset: *delta, duration, incoming_duration: None })
 }
 
-/// The red brackets on the edges an edge drag moves: the dragged clip's and its linked clips'.
+/// The brackets on the edges a drag moves: the dragged clip's and its linked clips' for a trim,
+/// both sides of the cut for a roll.
 pub fn paint_brackets(app: &FilmcraftApp, p: &egui::Painter, tr: &Track, row: &Row, layout: &Layout) {
-    let Some(Drag::Trim { clip, edge, delta, linked, .. }) = &app.tl.drag else { return };
-    let ids: Vec<ClipId> = if *linked { filmcraft_engine::commands::with_links(&app.session, &[*clip]) } else { vec![*clip] };
-    for id in ids {
-        let Some(it) = tr.item(id) else { continue };
-        let at = if *edge == Edge::Out { it.end() } else { it.start } + *delta;
-        paint_bracket(p, layout.x_of(at), row, *edge == Edge::Out, RIPPLE_RED);
+    let col = colour(app);
+    match &app.tl.drag {
+        Some(Drag::Trim { clip, edge, delta, linked, .. }) => {
+            let ids: Vec<ClipId> = if *linked { filmcraft_engine::commands::with_links(&app.session, &[*clip]) } else { vec![*clip] };
+            for id in ids {
+                let Some(it) = tr.item(id) else { continue };
+                let at = if *edge == Edge::Out { it.end() } else { it.start } + *delta;
+                paint_bracket(p, layout.x_of(at), row, *edge == Edge::Out, col);
+            }
+        }
+        Some(Drag::Roll { left, right, delta, .. }) => {
+            if let Some(it) = tr.item(*left) {
+                paint_bracket(p, layout.x_of(it.end() + *delta), row, true, col);
+            }
+            if let Some(it) = tr.item(*right) {
+                paint_bracket(p, layout.x_of(it.start + *delta), row, false, col);
+            }
+        }
+        _ => {}
     }
 }
 
@@ -122,8 +158,15 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
         app.auto.add(ids[i], pics[i], sides[i]["sourceTimecode"].as_str().unwrap_or(""));
     }
     // the moving side is outlined in red
-    let moving = if matches!(app.tl.drag, Some(Drag::Trim { edge: Edge::In, .. })) { 1 } else { 0 };
-    ui.painter().rect_stroke(pics[moving], 0.0, Stroke::new(2.0, RIPPLE_RED), StrokeKind::Outside);
+    let col = colour(app);
+    let moving: &[usize] = match app.tl.drag {
+        Some(Drag::Trim { edge: Edge::In, .. }) => &[1],
+        Some(Drag::Roll { .. }) => &[0, 1],
+        _ => &[0],
+    };
+    for m in moving {
+        ui.painter().rect_stroke(pics[*m], 0.0, Stroke::new(2.0, col), StrokeKind::Outside);
+    }
     // source timecodes, large and white with a dark outline, centred low on each picture
     for i in 0..2 {
         let Some(tc) = sides[i]["sourceTimecode"].as_str() else { continue };
@@ -134,9 +177,13 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
     // under them: the signed offset where the left timecode was, the new duration where the right was
     let row_y = rect.max.y - bar_h / 2.0;
     let offset = signed_timecode(app, info.offset);
-    let r = ui.painter().text(pos2(pics[0].min.x, row_y), Align2::LEFT_CENTER, &offset, Tokens::semibold(14.0), RIPPLE_RED);
+    let r = ui.painter().text(pos2(pics[0].min.x, row_y), Align2::LEFT_CENTER, &offset, Tokens::semibold(14.0), col);
     app.auto.add("edgeTrim.offset", r, &offset);
-    let dur = format_time(info.duration, rate, df, TimeDisplay::Timecode, 48000);
+    let fmt = |d: Tick| format_time(d, rate, df, TimeDisplay::Timecode, 48000);
+    let dur = match info.incoming_duration {
+        Some(inc) => format!("{}  |  {}", fmt(info.duration), fmt(inc)),
+        None => fmt(info.duration),
+    };
     let r = ui.painter().text(pos2(pics[1].max.x, row_y), Align2::RIGHT_CENTER, &dur, Tokens::semibold(14.0), t.hot_text);
     app.auto.add("edgeTrim.duration", r, &dur);
 }

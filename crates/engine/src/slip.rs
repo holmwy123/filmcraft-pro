@@ -89,3 +89,48 @@ fn with_timecode(s: &Session, mut side: Value) -> Value {
     }
     side
 }
+
+/// What sliding `clip` by `delta` (timeline ticks, as `timeline.slide` takes) would show, worked
+/// out on a copy of the sequence with the clamp the release applies, in the Slip Monitor's keys so
+/// one four-up draws both: `previous` / `next` are the clip's own first and last frames (the two
+/// small pictures, which stay put), `in` is the previous clip's new last frame and `out` the next
+/// clip's new first frame (the two large ones). `offsetFrames` is the slide applied in sequence
+/// frames, `atLimit` when a neighbour or its media held it back.
+pub fn slide_preview(s: &Session, clip: ClipId, delta: Tick) -> Result<Value> {
+    let seq = s.active_sequence().ok_or(EngineError::NoSequence)?;
+    seq.find_item(clip).ok_or_else(|| EngineError::Other(format!("no clip {}", clip.0)))?;
+    let clips = with_links(s, &[clip]);
+    let mut q = seq.clone();
+    let durations = |id: ItemId| crate::media_duration(&s.project, &s.media, id);
+    let starts = |id: ItemId| crate::media_start(&s.project, id);
+    let mut next_id = s.project.next_id;
+    let rate = seq.settings.frame_rate;
+    let mut ctx = edit::EditCtx { next_id: &mut next_id, media_duration: &durations, media_start: &starts, min_duration: rate.frame_duration() };
+    let unlocked: Vec<ClipId> = clips.iter().copied().filter(|id| q.find_item(*id).is_some_and(|(t, _)| q.track(t).is_some_and(|tr| !tr.locked))).collect();
+    if unlocked.is_empty() {
+        return Err(edit::EditError::Locked.into());
+    }
+    let applied = edit::slide_items(&mut q, &unlocked, delta, &mut ctx)?;
+    let on_video = |c: &ClipId| seq.find_item(*c).and_then(|(tid, _)| seq.track(tid)).is_some_and(|t| t.kind == TrackKind::Video);
+    let shown = if on_video(&clip) { clip } else { clips.iter().copied().find(on_video).unwrap_or(clip) };
+    let Some((tid, it)) = q.find_item(shown) else { return Err(EngineError::Other(format!("no clip {}", shown.0))) };
+    let track = q.track(tid).ok_or(EngineError::NoSequence)?;
+    let (prev, next) = (
+        track.items.iter().find(|o| o.id != shown && o.end() == it.start).map(|o| o.id),
+        track.items.iter().find(|o| o.id != shown && o.start == it.end()).map(|o| o.id),
+    );
+    let side = |c: Option<ClipId>, outgoing: bool| c.and_then(|c| side_json(s, &q, c, outgoing)).map(|v| with_timecode(s, v)).unwrap_or(Value::Null);
+    Ok(json!({
+        "clip": clip.0,
+        "shown": shown.0,
+        "slide": true,
+        "requested": delta.0,
+        "delta": applied.0,
+        "offsetFrames": rate.frame_at(rate.snap_nearest(applied)),
+        "atLimit": applied != delta,
+        "previous": side(Some(shown), false),
+        "in": side(prev, true),
+        "out": side(next, false),
+        "next": side(Some(shown), true),
+    }))
+}

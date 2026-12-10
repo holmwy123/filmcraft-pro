@@ -443,3 +443,29 @@ fn perf_slip_monitor_4k_long_gop() {
         d.release(at);
     }
 }
+
+/// Spec 2.8: sliding a clip shows the same four pictures (the clip's own first and last frames
+/// small, the neighbours' new last and first frames large), and dragging right reads positive.
+#[test]
+fn dragging_with_the_slide_tool_shows_the_four_up() {
+    let mut d = Driver::demo_snap_off();
+    let (clip, at) = d.middle_clip();
+    let start = d.clip(clip).start;
+    d.key(egui::Key::U);
+    assert_eq!(d.app().ui.tool, Tool::Slide, "U picks the Slide tool");
+    d.press(at);
+    for i in 1..=20 {
+        d.move_to(at + egui::vec2(i as f32, 0.0));
+    }
+    assert!(matches!(d.app().tl.drag, Some(Drag::Slide { preview: Some(_), .. })), "the slide drag started");
+    d.frames(2);
+    let els = d.slip_elements();
+    for id in ["slipMonitor.previous", "slipMonitor.in", "slipMonitor.out", "slipMonitor.next"] {
+        assert!(ids(&els).contains(&id), "{id}: {els:?}");
+    }
+    let offset = els.iter().find(|(i, _)| i == "slipMonitor.offset").map(|(_, l)| l.clone()).unwrap_or_default();
+    assert!(offset.starts_with("Slide: +") || offset.starts_with("Slide: 0"), "dragging right reads positive: {offset}");
+    d.release(at + egui::vec2(20.0, 0.0));
+    assert!(d.slip_elements().is_empty(), "the normal monitor is back");
+    assert!(d.clip(clip).start >= start, "the clip slid right (or was held back)");
+}

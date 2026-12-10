@@ -218,6 +218,8 @@ pub enum Drag {
     Slide {
         clip: ClipId,
         delta: Tick,
+        /// The four-up the Program monitor shows ([`super::slip_monitor`]), worked out once per change of `delta`.
+        preview: Option<Arc<Value>>,
     },
     /// An audio clip's Volume line (see [`super::timeline_volume`]).
     Volume(super::timeline_volume::LineDrag),

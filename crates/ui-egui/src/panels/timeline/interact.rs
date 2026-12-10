@@ -89,7 +89,7 @@ pub(super) fn preview_drag(
                 }
             }
         }
-        Drag::Slide { clip, delta } => {
+        Drag::Slide { clip, delta, .. } => {
             if let Some((_, it)) = seq.find_item(*clip) {
                 out.insert(*clip, (it.start + *delta, it.duration, None));
             }
@@ -597,7 +597,7 @@ fn start_drag(
         // a fade handle only exists under the Selection tool; only a drag starts the dissolve
         (_, Grab::Fade { clip, edge, .. }) => fade_start(seq, resp, clip, edge),
         (Tool::Slip, Grab::Other(Hit::Clip { clip, .. })) => Some(start_slip(app, ctx, resp, clip)),
-        (Tool::Slide, Grab::Other(Hit::Clip { clip, .. })) => Some(Drag::Slide { clip, delta: Tick::ZERO }),
+        (Tool::Slide, Grab::Other(Hit::Clip { clip, .. })) => Some(Drag::Slide { clip, delta: Tick::ZERO, preview: None }),
         (_, Grab::Other(Hit::Clip { clip, track, .. })) => {
             // select (shift toggles; alt selects one side of a link)
             let sel = &app.session.state.selection;
@@ -847,10 +847,7 @@ fn drag_update(app: &mut FilmcraftApp, ui: &mut egui::Ui, resp: &egui::Response,
                 let fd = rate.frame_duration();
                 Drag::Fade { clip, edge, length: rate.snap_nearest(raw).clamp(fd, it.duration.max(fd)) }
             }),
-            Drag::Slide { clip, .. } => {
-                let origin = ctx.input(|i| i.pointer.press_origin()).map(|o| layout.tick_at(o.x)).unwrap_or(t_here);
-                Some(Drag::Slide { clip, delta: rate.snap_nearest(t_here - origin) })
-            }
+            Drag::Slide { clip, delta: was, preview } => Some(slide_drag(app, &ctx, layout, clip, was, preview, t_here)),
             Drag::Transition { id, edge, from, start, duration } => {
                 let delta = rate.snap_nearest(t_here - from);
                 let span = seq
@@ -952,6 +949,19 @@ fn drag_update(app: &mut FilmcraftApp, ui: &mut egui::Ui, resp: &egui::Response,
                 Some(format!("{}  {}", tl!("duration"), crate::panels::slip_monitor::signed_timecode(app, *length).trim_start_matches('+')))
             }
             Some(Drag::Move { offset, .. }) => Some(crate::panels::slip_monitor::signed_timecode(app, *offset)),
+            Some(Drag::Roll { left, right, delta, .. }) => seq.find_item(*left).zip(seq.find_item(*right)).map(|((_, l), (_, r))| {
+                let tc = |t: Tick| crate::panels::slip_monitor::signed_timecode(app, t).trim_start_matches('+').to_string();
+                format!("{}  ◀ {}  ▶ {}", crate::panels::slip_monitor::signed_timecode(app, *delta), tc(l.duration + *delta), tc(r.duration - *delta))
+            }),
+            Some(Drag::Slide { delta, .. }) => Some(crate::panels::slip_monitor::signed_timecode(app, *delta)),
+            Some(Drag::Stretch { clip, edge, delta, .. }) => seq.find_item(*clip).map(|(_, it)| {
+                let dur = if *edge == filmcraft_edit::Edge::In { it.duration - *delta } else { it.duration + *delta };
+                format!(
+                    "{}  Δ {}",
+                    crate::panels::slip_monitor::signed_timecode(app, *delta),
+                    crate::panels::slip_monitor::signed_timecode(app, dur).trim_start_matches('+')
+                )
+            }),
             Some(Drag::Trim { clip, edge, delta, .. }) => seq.find_item(*clip).map(|(_, it)| {
                 let dur = if *edge == filmcraft_edit::Edge::In { it.duration - *delta } else { it.duration + *delta };
                 let mut f = crate::panels::slip_monitor::signed_timecode(app, *delta);
@@ -1017,7 +1027,7 @@ fn commit_drag(app: &mut FilmcraftApp, ctx: &egui::Context, resp: &egui::Respons
                     json!({"clip": clip.0, "edge": if edge == filmcraft_edit::Edge::In {"in"} else {"out"}, "frames": seq.settings.frame_rate.frame_at(length).max(1),
                            "align": if edge == filmcraft_edit::Edge::In {"start"} else {"end"}}),
                 )),
-                Drag::Slide { clip, delta } if delta != Tick::ZERO => Some(app.session.execute("timeline.slide", json!({"clip": clip.0, "delta": delta.0}))),
+                Drag::Slide { clip, delta, .. } if delta != Tick::ZERO => Some(app.session.execute("timeline.slide", json!({"clip": clip.0, "delta": delta.0}))),
                 Drag::Transition { id, start, duration, .. } => {
                     let moved = seq.all_tracks().find_map(|tr| tr.transitions.iter().find(|x| x.id == id)).is_some_and(|x| (x.start, x.duration) != (start, duration));
                     moved.then(|| app.session.execute("sequence.setTransition", json!({"transition": id.0, "start": start.0, "duration": duration.0})))
@@ -1624,6 +1634,21 @@ pub(super) fn interact(app: &mut FilmcraftApp, ui: &mut egui::Ui, seq: &Sequence
 /// The drag a press on a fade handle starts: the dissolve grows from one frame as the pointer moves.
 fn fade_start(seq: &Sequence, resp: &egui::Response, clip: ClipId, edge: filmcraft_edit::Edge) -> Option<Drag> {
     resp.drag_started().then(|| Drag::Fade { clip, edge, length: seq.settings.frame_rate.frame_duration() })
+}
+
+/// A Slide drag moved on: the offset from where the press began, and the four-up for it, worked
+/// out again only when the offset changed.
+fn slide_drag(app: &FilmcraftApp, ctx: &egui::Context, layout: &Layout, clip: ClipId, was: Tick, preview: Option<std::sync::Arc<Value>>, t_here: Tick) -> Drag {
+    let rate = app.session.sequence_rate();
+    let origin = ctx.input(|i| i.pointer.press_origin()).map(|o| layout.tick_at(o.x)).unwrap_or(t_here);
+    let delta = rate.snap_nearest(t_here - origin);
+    let preview = if delta == was && preview.is_some() {
+        preview
+    } else {
+        ctx.request_repaint();
+        crate::panels::slip_monitor::slide_preview(app, clip, delta)
+    };
+    Drag::Slide { clip, delta, preview }
 }
 
 #[cfg(test)]

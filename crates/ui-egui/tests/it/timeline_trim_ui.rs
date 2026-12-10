@@ -935,3 +935,29 @@ fn the_fade_handle_makes_a_dissolve_of_the_dragged_length() {
     let want = f64::from(by) * tpp;
     assert!((t.duration.0 as f64 - want).abs() <= 2.0 * frame as f64 + want * 0.15, "length follows the pointer: {} vs {want}", t.duration.0);
 }
+
+/// Spec 2.6: rolling a cut shows the same two-up, with both clips' new durations under it.
+#[test]
+fn rolling_a_cut_shows_the_two_up_with_both_durations() {
+    let mut d = Driver::demo_snap_off();
+    d.ok("ui.set", json!({"tool": "rolling"}));
+    let city = d.v1_clip(CITY);
+    let (_, x1, y) = d.edges(city);
+    let push = |d: &mut Driver, e: egui::Event| d.harness.input_mut().events.push(e);
+    let button = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+    let from = pos2(x1 - 3.0, y);
+    push(&mut d, egui::Event::PointerMoved(from));
+    d.frames(1);
+    push(&mut d, button(from, true));
+    d.frames(1);
+    for i in 1..=30 {
+        push(&mut d, egui::Event::PointerMoved(pos2(from.x - i as f32, y)));
+        d.frames(1);
+    }
+    assert!(d.has("edgeTrim.outgoing") && d.has("edgeTrim.incoming"), "two-up while rolling");
+    let dur = d.ok("ui.elements", json!({"prefix": "edgeTrim.duration"}));
+    assert!(dur[0]["label"].as_str().unwrap_or("").contains('|'), "both durations: {dur}");
+    push(&mut d, button(pos2(from.x - 30.0, y), false));
+    d.frames(3);
+    assert!(!d.has("edgeTrim.outgoing"));
+}
