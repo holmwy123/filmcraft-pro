@@ -1162,8 +1162,17 @@ fn drop_targets(app: &mut FilmcraftApp, ui: &mut egui::Ui, seq: &Sequence, layou
         let lanes = app.session.placement_lanes(item, range, source.is_none_or(|s| s.video), source.is_none_or(|s| s.audio));
         for (k, (band, id)) in drop_preview_bands(seq, layout, lanes, row.as_ref(), new_track).iter().enumerate() {
             let r = Rect::from_min_max(pos2(layout.x_of(t), band.min.y + 1.0), pos2(layout.x_of(t + dur), band.max.y - 1.0));
-            ui.painter().rect_filled(r, 3.0, Color32::from_white_alpha(40));
+            // the ghost is the clip as it will look (its label colour, its name), not a grey box
+            // (spec 18.5; an adjustment layer's label is purple)
+            let (name, fill) = match app.session.project.item(item) {
+                Some(i) => (i.name.clone(), crate::panels::settings::label_color(app, i.label)),
+                None => (String::new(), Color32::from_gray(90)),
+            };
+            ui.painter().rect_filled(r, 3.0, fill.gamma_multiply(0.75));
             ui.painter().rect_stroke(r, 3.0, Stroke::new(1.5, Color32::WHITE), StrokeKind::Inside);
+            if r.width() > 24.0 && r.height() >= 14.0 {
+                ui.painter().with_clip_rect(r).text(r.left_top() + vec2(5.0, 2.0), Align2::LEFT_TOP, name, Tokens::ui(11.0), Color32::WHITE);
+            }
             app.auto.add(id, r, "tracks");
             if mods.command && k == 0 {
                 ui.painter().text(r.left_top() + vec2(4.0, -2.0), Align2::LEFT_BOTTOM, tl!("Insert"), Tokens::ui(10.0), Color32::WHITE);
