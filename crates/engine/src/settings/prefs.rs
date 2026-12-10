@@ -283,7 +283,7 @@ impl Default for MediaAnalysisPrefs {
             analyze_imported_media: true,
             auto_transcribe: false,
             auto_transcribe_scope: "sequenceClips".into(),
-            speaker_labeling: "on".into(),
+            speaker_labeling: "off".into(),
             language_auto_detect: false,
             default_language: "en".into(),
             whisper_model: filmcraft_speech::models::DEFAULT_MODEL.into(),

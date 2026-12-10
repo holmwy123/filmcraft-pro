@@ -110,7 +110,8 @@ fn another_model_language_option_or_file_content_is_transcribed_again() {
     let file = write_wav(&dir.join("Take.wav"), 440.0);
     let (mut first, _) = project(&cache, "whisper-base");
     let item = import(&mut first, &file);
-    generate(&mut first, item, json!({"language": "en"}));
+    // speaker labels are off unless asked for, so the first request asks for them
+    generate(&mut first, item, json!({"language": "en", "diarize": true}));
 
     let runs = |model: &str, extra: Value| {
         let (mut s, rec) = project(&cache, model);
@@ -118,14 +119,14 @@ fn another_model_language_option_or_file_content_is_transcribed_again() {
         let r = generate(&mut s, item, extra);
         (rec.runs.load(Ordering::SeqCst), r["cached"].clone())
     };
-    assert_eq!(runs("whisper-base", json!({"language": "en"})), (0, json!([item.0])), "the same request reuses it");
+    assert_eq!(runs("whisper-base", json!({"language": "en", "diarize": true})), (0, json!([item.0])), "the same request reuses it");
     assert_eq!(runs("whisper-small", json!({"language": "en"})).0, 1, "another model");
     assert_eq!(runs("whisper-base", json!({"language": "fr"})).0, 1, "another language");
     assert_eq!(runs("whisper-base", json!({"language": "auto"})).0, 1, "auto-detect is not English");
     assert_eq!(runs("whisper-base", json!({"language": "en", "diarize": false})).0, 1, "without speaker labels");
     // The same name and size with other sound in it.
     write_wav(&dir.join("Take.wav"), 660.0);
-    assert_eq!(runs("whisper-base", json!({"language": "en"})).0, 1, "another file content");
+    assert_eq!(runs("whisper-base", json!({"language": "en", "diarize": true})).0, 1, "another file content");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
