@@ -1836,7 +1836,7 @@ fn live_param(
             let seg = (x_of(lane_fraction(it, nb)) - x_of(f)).abs().max(1.0);
             let k = &mut live.keyframes[i];
             let infl = if side > 0.0 { &mut k.out_influence } else { &mut k.in_influence };
-            *infl = ((*infl as f32 * seg + hdx * side) / seg).clamp(0.01, 1.0) as f64;
+            *infl = (((*infl as f32 * seg + hdx * side) / seg) as f64).clamp(0.01, filmcraft_project::keyframe::MAX_INFLUENCE);
             k.interp = leg_interp(k.interp, side > 0.0);
         }
     }
@@ -1933,7 +1933,9 @@ fn draw_graph_keyframes(
                 let infl = if side > 0.0 { k.out_influence } else { k.in_influence } as f32;
                 let hid = id.with(if side > 0.0 { "out" } else { "in" });
                 let hdx: f32 = ui.data(|d| d.get_temp(hid)).unwrap_or(0.0);
-                let hx = c.x + side * (infl * seg + hdx * side).clamp(seg * 0.01, seg);
+                // a leg stops at the halfway point to its neighbour and sticks there until the pointer
+                // is back inside the range
+                let hx = c.x + side * (infl * seg + hdx * side).clamp(seg * 0.01, seg * filmcraft_project::keyframe::MAX_INFLUENCE as f32);
                 // FilmCraft Pro: as in Premiere the ease handles sit on the velocity graph's centre
                 // axis and move only sideways, so they never change the keyframe's value.
                 let kp = pos2(c.x, varea.center().y);
@@ -1950,7 +1952,7 @@ fn draw_graph_keyframes(
                     ui.data_mut(|d| d.remove::<f32>(hid));
                 } else if hr.drag_stopped_by(egui::PointerButton::Primary) {
                     ui.data_mut(|d| d.remove::<f32>(hid));
-                    let ni = ((infl * seg + hdx * side) / seg.max(1.0)).clamp(0.01, 1.0);
+                    let ni = (((infl * seg + hdx * side) / seg.max(1.0)) as f64).clamp(0.01, filmcraft_project::keyframe::MAX_INFLUENCE);
                     let key = if side > 0.0 { "outInfluence" } else { "inInfluence" };
                     actions.push((
                         "effects.setKeyframe".into(),
@@ -2450,6 +2452,19 @@ mod graph_drag_tests {
         d.frame(vec![]);
         assert!(d.param().keyframes[0].out_influence > before.keyframes[0].out_influence, "the handle still eases");
         assert_eq!(d.param().keyframes[0].value, before.keyframes[0].value);
+    }
+
+    /// A leg stops at the halfway point to its neighbour however far the pointer goes.
+    #[test]
+    fn dragging_a_leg_far_stops_at_half_the_way() {
+        let mut d = Driver::new();
+        let [_, handle] = d.frame(vec![]);
+        d.frame(vec![egui::Event::PointerMoved(handle), button(handle, true)]);
+        d.frame(vec![egui::Event::PointerMoved(handle + vec2(2000.0, 0.0))]);
+        d.frame(vec![button(handle + vec2(2000.0, 0.0), false)]);
+        d.frame(vec![]);
+        let infl = d.param().keyframes[0].out_influence;
+        assert!(infl <= filmcraft_project::keyframe::MAX_INFLUENCE + 1e-9, "held at half: {infl}");
     }
 
     /// FilmCraft Pro: a Linear keyframe has legs too, and dragging one makes it that ease.

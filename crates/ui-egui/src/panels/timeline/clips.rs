@@ -346,7 +346,9 @@ pub(super) fn draw_transition(p: &egui::Painter, r: Rect, trn: &filmcraft_projec
     let cp = p.with_clip_rect(r.intersect(p.clip_rect()));
     let audio = matches!(trn.effect.def().map(|d| d.kind), Some(filmcraft_project::EffectKind::AudioTransition));
     if audio {
-        cp.rect_filled(r, 0.0, Color32::from_black_alpha(110));
+        // Two bowed fades under a light veil: the outgoing clip's falls, the incoming clip's rises,
+        // each with its area tinted so the pair reads as a crossfade and not as a placeholder box.
+        cp.rect_filled(r, 0.0, Color32::from_black_alpha(70));
         let n = 24;
         let curve = |fade_in: bool| -> Vec<Pos2> {
             (0..=n)
@@ -357,10 +359,18 @@ pub(super) fn draw_transition(p: &egui::Painter, r: Rect, trn: &filmcraft_projec
                 })
                 .collect()
         };
-        let line = Stroke::new(1.0, Color32::from_rgba_unmultiplied(0xea, 0xea, 0xea, 220));
-        cp.add(egui::Shape::line(curve(false), line));
-        cp.add(egui::Shape::line(curve(true), line));
-        cp.rect_stroke(r, 0.0, Stroke::new(1.0, Color32::from_rgba_unmultiplied(0xea, 0xea, 0xea, 170)), StrokeKind::Inside);
+        let area = |pts: &[Pos2], c: Color32| {
+            let mut poly = pts.to_vec();
+            poly.push(pos2(r.max.x, r.max.y));
+            poly.push(pos2(r.min.x, r.max.y));
+            cp.add(egui::Shape::convex_polygon(poly, c, Stroke::NONE));
+        };
+        let (down, up) = (curve(false), curve(true));
+        area(&down, Color32::from_rgba_unmultiplied(0xff, 0xff, 0xff, 38));
+        area(&up, Color32::from_rgba_unmultiplied(0xff, 0xff, 0xff, 38));
+        let line = Stroke::new(1.5, Color32::from_rgba_unmultiplied(0xf4, 0xf4, 0xf4, 235));
+        cp.add(egui::Shape::line(down, line));
+        cp.add(egui::Shape::line(up, line));
         if selected {
             cp.rect_stroke(r, 0.0, Stroke::new(2.0, t.accent), StrokeKind::Inside);
         }

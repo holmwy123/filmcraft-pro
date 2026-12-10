@@ -4124,7 +4124,7 @@ fn build() -> Vec<CommandSpec> {
             "Edit Keyframe",
             [],
             None,
-            r#"{"clip":id,"effect":str|index,"param":str,"mediaTime":ticks,"value":any?,"inInfluence":0..1?,"outInfluence":0..1?,"merge":bool?,"begin":bool?}"#,
+            r#"{"clip":id,"effect":str|index,"param":str,"mediaTime":ticks,"value":any?,"inInfluence":0..0.5?,"outInfluence":0..0.5?,"merge":bool?,"begin":bool?}"#,
             has_seq,
             |s, p| keyframe_op(s, p, "set")
         ),
@@ -4516,10 +4516,10 @@ fn keyframe_op(s: &mut Session, p: &Value, op: &str) -> Result<Value> {
                     k.value = json_to_param(&k.value, v).ok_or_else(|| bad("keyframe", "value has the wrong type"))?;
                 }
                 if let Some(x) = f64_p(p, "inInfluence") {
-                    k.in_influence = x.clamp(0.01, 1.0);
+                    k.in_influence = x.clamp(0.01, filmcraft_project::keyframe::MAX_INFLUENCE);
                 }
                 if let Some(x) = f64_p(p, "outInfluence") {
-                    k.out_influence = x.clamp(0.01, 1.0);
+                    k.out_influence = x.clamp(0.01, filmcraft_project::keyframe::MAX_INFLUENCE);
                 }
             }
             _ => {

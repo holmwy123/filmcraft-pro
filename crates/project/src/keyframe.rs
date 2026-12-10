@@ -154,6 +154,10 @@ pub struct Keyframe {
     pub in_influence: f64,
 }
 
+/// The longest a keyframe's temporal leg may be, as a share of the distance to its neighbour: half,
+/// so the outgoing leg of one key and the incoming leg of the next can at most meet in the middle.
+pub const MAX_INFLUENCE: f64 = 0.5;
+
 fn default_influence() -> f64 {
     1.0 / 3.0
 }
@@ -367,9 +371,9 @@ fn ease(a: &Keyframe, b: &Keyframe, u: f64) -> f64 {
         return u;
     }
     // Control points in normalized (time, value) space; flat handles = ease (velocity 0).
-    let x1 = if out_ease { a.out_influence.clamp(0.01, 1.0) } else { 1.0 / 3.0 };
+    let x1 = if out_ease { a.out_influence.clamp(0.01, MAX_INFLUENCE) } else { 1.0 / 3.0 };
     let y1 = if out_ease { 0.0 } else { 1.0 / 3.0 };
-    let x2 = if in_ease { 1.0 - b.in_influence.clamp(0.01, 1.0) } else { 2.0 / 3.0 };
+    let x2 = if in_ease { 1.0 - b.in_influence.clamp(0.01, MAX_INFLUENCE) } else { 2.0 / 3.0 };
     let y2 = if in_ease { 1.0 } else { 2.0 / 3.0 };
     cubic_bezier_y_for_x(x1, y1, x2, y2, u)
 }
@@ -427,6 +431,31 @@ mod tests {
         assert_eq!(p.keyframes[1].interp, Interpolation::Hold);
         p.set_at(Tick(200), ParamValue::Float(7.0));
         assert_eq!(p.keyframes[2].interp, Interpolation::Hold);
+    }
+
+    /// A leg longer than half the way to its neighbour is held at half, so the two legs of a
+    /// segment never cross and the curve never folds back.
+    #[test]
+    fn a_leg_is_held_at_the_halfway_point() {
+        let make = |influence: f64| {
+            let mut p = Param::new(ParamValue::Float(0.0));
+            p.toggle_animation(Tick(0));
+            p.set_at(Tick(1000), ParamValue::Float(100.0));
+            for k in &mut p.keyframes {
+                k.interp = Interpolation::Bezier;
+                k.out_influence = influence;
+                k.in_influence = influence;
+            }
+            p
+        };
+        let (long, half) = (make(1.0), make(MAX_INFLUENCE));
+        let mut last = -1.0;
+        for i in 0..=100 {
+            let v = long.f64_at(Tick(i * 10));
+            assert!(v >= last - 1e-9, "no fold-back at {i}");
+            assert!((v - half.f64_at(Tick(i * 10))).abs() < 1e-9, "a longer leg changes nothing at {i}");
+            last = v;
+        }
     }
 
     #[test]
