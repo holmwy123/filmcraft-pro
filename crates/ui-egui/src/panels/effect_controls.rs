@@ -381,6 +381,8 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
                     std::mem::take(&mut after_fixed)
                 };
                 let key = format!("{}:{}", clip.0, idx);
+                // the colour effect starts folded: its editing is in the Lumetri Color panel (spec 12)
+                fold_color_effect_once(app, def.id == "lumetri", &key);
                 let open = !app.ui.collapsed_fx.contains(&key);
                 let selected = app.session.state.selected_effect.as_ref().is_some_and(|s| s.clip == clip && s.index(&it.effects) == Some(idx));
                 let (r, resp) = bui.allocate_exact_size(vec2(body.width(), ROW_H), Sense::click());
@@ -1189,6 +1191,16 @@ fn keyframe_menu(
 /// A text layer's font and paragraph settings are edited in Properties, so Effect Controls skips them.
 fn edited_in_properties(e: &EffectInstance, pd: &filmcraft_project::ParamDef) -> bool {
     e.effect == filmcraft_project::graphic::TEXT_LAYER && pd.group == Some("Text")
+}
+
+/// The colour effect is listed folded the first time it is shown; after that it stays as left.
+fn fold_color_effect_once(app: &mut FilmcraftApp, is_color: bool, key: &str) {
+    if is_color && !app.ui.seen_color_fx.iter().any(|k| k == key) {
+        app.ui.seen_color_fx.push(key.to_string());
+        if !app.ui.collapsed_fx.iter().any(|k| k == key) {
+            app.ui.collapsed_fx.push(key.to_string());
+        }
+    }
 }
 
 /// Color Grading panel: edits (or adds) the Color Grading effect on the selected clip, grouped by section.

@@ -1000,8 +1000,10 @@ fn card(app: &mut FilmcraftApp, ui: &mut egui::Ui, r: Rect, id: ItemId, pre: &st
     if let Some(ht) = at
         && dur.0 > 0
     {
-        let x = th.min.x + th.width() * (ht.0 as f32 / dur.0 as f32);
-        ui.painter().line_segment([pos2(x, th.min.y), pos2(x, th.max.y)], Stroke::new(1.0, Color32::from_rgb(0x5a, 0x9b, 0xf0)));
+        // a progress bar along the bottom edge fills as the pointer moves right (spec 15)
+        let x = th.min.x + th.width() * (ht.0 as f32 / dur.0 as f32).clamp(0.0, 1.0);
+        let bar = Rect::from_min_max(pos2(th.min.x, th.max.y - 3.0), pos2(x.max(th.min.x + 1.0), th.max.y));
+        ui.painter().rect_filled(bar, 0.0, Color32::from_rgb(0x5a, 0x9b, 0xf0));
     }
     // video / audio badges
     let mut bx = th.max.x - 4.0;

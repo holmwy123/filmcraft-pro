@@ -502,7 +502,23 @@ pub(crate) fn search_field_sized(ui: &mut Ui, text: &mut String, hint: &str, siz
     ui.painter().rect_filled(rect, corners, t.field_bg);
     ui.painter().rect_stroke(rect, corners, Stroke::new(1.0, t.field_border), StrokeKind::Inside);
     icons::paint(ui.painter(), Rect::from_center_size(pos2(rect.min.x + 12.0, rect.center().y), vec2(12.0, 12.0)), Icon::Search, t.text_dim);
-    let inner = Rect::from_min_max(pos2(rect.min.x + 22.0, rect.min.y + 2.0), pos2(rect.max.x - 8.0, rect.max.y - 2.0));
+    // an x at the right clears a search (the reference's fields have one)
+    let has_text = !text.is_empty();
+    let clear = Rect::from_center_size(pos2(rect.max.x - 11.0, rect.center().y), vec2(16.0, 16.0));
+    let right = if has_text { rect.max.x - 22.0 } else { rect.max.x - 8.0 };
+    let inner = Rect::from_min_max(pos2(rect.min.x + 22.0, rect.min.y + 2.0), pos2(right.max(rect.min.x + 23.0), rect.max.y - 2.0));
+    let mut cleared = false;
+    if has_text {
+        let cr = ui.interact(clear, egui::Id::unique(("search-clear", rect.min.x.to_bits(), rect.min.y.to_bits())), Sense::click());
+        let c = if cr.hovered() { t.text } else { t.text_dim };
+        let m = clear.center();
+        ui.painter().line_segment([m + vec2(-3.0, -3.0), m + vec2(3.0, 3.0)], Stroke::new(1.3, c));
+        ui.painter().line_segment([m + vec2(-3.0, 3.0), m + vec2(3.0, -3.0)], Stroke::new(1.3, c));
+        cleared = cr.on_hover_text(crate::i18n::t("Clear")).clicked();
+    }
+    if cleared {
+        text.clear();
+    }
     // centred across the field: a text edit aligns its text to the top unless told otherwise
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(inner));
     let resp = accessible_name(

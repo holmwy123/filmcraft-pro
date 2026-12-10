@@ -88,6 +88,9 @@ fn effect_controls_lut_rows_pick_a_lut() {
     d.ok("ui.set", json!({"focused": "EffectControls"}));
     d.ok("ui.menu.invoke", json!({"id": "window.maximizeFrame"}));
     d.frames(4);
+    // the colour effect starts folded (its editing is in the Lumetri panel): open it
+    d.click("effectControls.effect.lumetri.twirl");
+    d.frames(3);
     let ids = d.ids("effectControls.lumetri.input_lut");
     assert!(ids.iter().any(|i| i == "effectControls.lumetri.input_lut"), "{ids:?}");
     d.click("effectControls.lumetri.input_lut");
@@ -130,6 +133,8 @@ fn effect_controls_lut_browse_imports_and_sets_in_one_undo_step() {
     d.ok("ui.set", json!({"focused": "EffectControls"}));
     d.ok("ui.menu.invoke", json!({"id": "window.maximizeFrame"}));
     d.frames(4);
+    d.click("effectControls.effect.lumetri.twirl");
+    d.frames(3);
     let luts = |d: &mut Driver| d.harness.state().session.project.luts.len();
     let before = luts(&mut d);
     d.click("effectControls.lumetri.input_lut");

@@ -421,6 +421,11 @@ pub fn show(app: &mut FilmcraftApp, ctx: &egui::Context) {
                     let r = ui.label(RichText::new(hint).weak());
                     push(&mut elems, format!("{pre}.hint"), &r, hint);
                 }
+                // the reference lists "scale attribute times" first (spec 12)
+                if d.command == "edit.pasteAttributes" {
+                    check(ui, &mut elems, pre, p, "scaleTimes", tl!("Scale Attribute Times"), true);
+                    ui.separator();
+                }
                 ui.label(RichText::new(tl!("Video Attributes")).strong());
                 for (k, l) in intrinsic_video() {
                     check(ui, &mut elems, pre, p, k, l, v);
@@ -449,10 +454,6 @@ pub fn show(app: &mut FilmcraftApp, ctx: &egui::Context) {
                         }
                         p["effects"] = Value::Array(list);
                     }
-                }
-                if d.command == "edit.pasteAttributes" {
-                    ui.separator();
-                    check(ui, &mut elems, pre, p, "scaleTimes", tl!("Scale Attribute Times"), true);
                 }
             }
             "file.newOfflineFile" => {
