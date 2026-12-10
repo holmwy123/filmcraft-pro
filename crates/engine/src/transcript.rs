@@ -679,7 +679,7 @@ fn create_captions(s: &mut Session, p: &Value) -> Result<Value> {
         lines: u64_p(p, "lines").map(|n| n as usize).unwrap_or(d.lines),
         min_duration: f64_p(p, "minSeconds").map(Tick::from_seconds_f64).unwrap_or(d.min_duration),
         max_duration: f64_p(p, "maxSeconds").map(Tick::from_seconds_f64).unwrap_or(d.max_duration),
-        gap_frames: p.get("gapFrames").and_then(Value::as_i64).unwrap_or(d.gap_frames),
+        gap_frames: p.get("gapFrames").and_then(|v| v.as_i64().or_else(|| v.as_f64().map(|f| f.round() as i64))).unwrap_or(d.gap_frames),
         break_pause: d.break_pause,
         max_words: u64_p(p, "maxWords").map(|n| n as usize).unwrap_or(d.max_words),
     };

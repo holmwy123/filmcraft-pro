@@ -79,6 +79,7 @@ fn meta(command: &str) -> Option<(&'static str, &'static str, &'static str)> {
         "sequence.normalizeMixTrack" => (tl!("Normalize Mix Track"), "normalizeMix", tl!("OK")),
         "sequence.simplify" => (tl!("Simplify Sequence"), "simplify", tl!("Simplify")),
         "sequence.transcribe" => (tl!("Transcribe Sequence"), "transcribe", tl!("Transcribe")),
+        "transcript.createCaptions" => (tl!("Create Captions"), "createCaptions", tl!("Create")),
         "file.saveAsTemplate" => (tl!("Save as Template"), "saveTemplate", tl!("Save")),
         "markers.addFlashCue" => (tl!("Flash Cue Marker"), "flashCue", tl!("OK")),
         "help.systemCompatibilityReport" => (tl!("System Compatibility Report"), "systemReport", tl!("Close")),
@@ -103,6 +104,7 @@ fn dialog_command(id: &str) -> Option<&'static str> {
         "sequence.normalizeMixTrack" => "sequence.normalizeMixTrack",
         "sequence.simplify" => "sequence.simplify",
         "sequence.transcribe" => "sequence.transcribe",
+        "transcript.createCaptions" => "transcript.createCaptions",
         "file.saveAsTemplate" => "file.saveAsTemplate",
         "markers.addFlashCue" => "markers.addFlashCue",
         "file.newColorMatte" => "file.newColorMatte",
@@ -403,6 +405,7 @@ fn defaults(app: &mut FilmcraftApp, cmd: &str, id: &str, bin: Option<Option<u64>
             let tracks: Vec<String> = s.active_sequence().map(|q| (1..=q.audio_tracks.len()).map(|i| format!("A{i}")).collect()).unwrap_or_default();
             (json!({"language": "auto", "track": "mix", "diarize": false}), json!({"tracks": tracks}))
         }
+        "transcript.createCaptions" => (json!({"lines": "2", "maxChars": 42, "minSeconds": 3.0, "gapFrames": 0}), Value::Null),
         "file.saveAsTemplate" => (json!({"name": s.project.name}), Value::Null),
         "markers.addFlashCue" => (json!({"name": "", "comment": ""}), Value::Null),
         "file.newColorMatte" => {
@@ -909,6 +912,12 @@ pub fn show(app: &mut FilmcraftApp, ctx: &egui::Context) {
                 combo(ui, &mut elems, "transcribe.track", tl!("Audio analysis:"), &mut p["track"], &tracks);
                 check(ui, &mut elems, pre, p, "diarize", tl!("Recognize when different speakers are talking"));
             }
+            "transcript.createCaptions" => {
+                radios(ui, &mut elems, pre, p, "lines", tl!("Layout:"), &[("1", tl!("Single line")), ("2", tl!("Double line"))]);
+                number(ui, &mut elems, pre, p, "maxChars", tl!("Maximum length in characters:"), NumberOptions { range: 8.0..=120.0, suffix: "" });
+                number(ui, &mut elems, pre, p, "minSeconds", tl!("Minimum duration in seconds:"), NumberOptions { range: 0.0..=30.0, suffix: " s" });
+                number(ui, &mut elems, pre, p, "gapFrames", tl!("Gap between captions in frames:"), NumberOptions { range: 0.0..=60.0, suffix: "" });
+            }
             "file.saveAsTemplate" => text(ui, &mut elems, pre, p, "name", tl!("Template Name:"), 240.0),
             "file.newColorMatte" => {
                 color(ui, &mut elems, pre, p, "color", tl!("Color:"));
@@ -1075,6 +1084,11 @@ fn run(app: &mut FilmcraftApp, d: &ClipDialogDraft) -> Result<Option<String>, St
             }
             if cmd == "sequence.transcribe" && q["language"] == "auto" {
                 q.as_object_mut().map(|m| m.remove("language"));
+            }
+            if cmd == "transcript.createCaptions" {
+                // the layout radios hold "1" / "2"
+                let lines: u64 = q["lines"].as_str().and_then(|l| l.parse().ok()).unwrap_or(2);
+                q["lines"] = json!(lines);
             }
             if cmd == "sequence.transcribe" {
                 // runs as a job with a progress row instead of freezing the window

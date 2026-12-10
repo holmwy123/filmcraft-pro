@@ -135,3 +135,41 @@ fn the_menu_transcribe_offers_the_model_download() {
     d.frames(3);
     assert!(d.harness.state().ui.model_prompt.is_some(), "the download prompt opened");
 }
+
+/// Spec 18.2: the empty Captions tab offers "Create captions from transcript", which asks for the
+/// layout, length, minimum duration and gap first.
+#[test]
+fn the_empty_captions_tab_creates_captions_from_the_transcript_through_a_dialog() {
+    let mut d = Driver::demo();
+    d.ok("ui.set", json!({"workspace": "Captions and Graphics"}));
+    d.frames(2);
+    d.ok("ui.click", json!({"id": "text.tab.Captions"}));
+    d.frames(3);
+    assert!(d.has("text.captions.fromTranscript"), "the empty tab has the button");
+    let probe = demo_session();
+    let a = probe.active_sequence().unwrap().audio_tracks[0].items[0].clone();
+    let tk = |s: f64| a.source_in.0 + (s * filmcraft_time::TICKS_PER_SECOND as f64) as i64;
+    let words: Vec<Value> =
+        (0..12).map(|i| json!({"text": format!("word{i}"), "start": tk(0.5 + i as f64 * 0.4), "end": tk(0.8 + i as f64 * 0.4), "speaker": 0})).collect();
+    d.ok("engine.execute", json!({"command": "transcript.set", "params": {"item": a.item.0, "transcript": {"language": "en", "words": words}}}));
+    d.frames(2);
+    d.ok("ui.click", json!({"id": "text.captions.fromTranscript"}));
+    d.frames(3);
+    for id in [
+        "createCaptions.lines.1",
+        "createCaptions.lines.2",
+        "createCaptions.maxChars",
+        "createCaptions.minSeconds",
+        "createCaptions.gapFrames",
+        "createCaptions.ok",
+    ] {
+        assert!(d.has(id), "{id}");
+    }
+    assert!(d.app().session.active_sequence().unwrap().caption_tracks.is_empty(), "nothing is made before Create");
+    d.ok("ui.click", json!({"id": "createCaptions.lines.1"}));
+    d.ok("ui.click", json!({"id": "createCaptions.ok"}));
+    d.frames(3);
+    let q = d.app().session.active_sequence().unwrap().clone();
+    assert_eq!(q.caption_tracks.len(), 1);
+    assert!(!q.caption_tracks[0].captions.is_empty());
+}
