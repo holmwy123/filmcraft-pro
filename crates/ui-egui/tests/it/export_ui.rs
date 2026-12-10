@@ -634,3 +634,21 @@ fn the_export_range_follows_the_sequence_marks() {
     d.frames(2);
     assert_eq!(d.app().ui.export.range, "inOut");
 }
+
+/// Spec 13: the Audio section has an on/off switch in its header; it turns the export's audio off
+/// and on without folding the section.
+#[test]
+fn the_audio_section_switch_turns_audio_off_without_folding() {
+    let mut d = Driver::new("audio-switch");
+    d.ok("ui.set", json!({"mode": "export"}));
+    d.frames(4);
+    assert!(d.app().ui.export.settings.include_audio);
+    let open = d.app().ui.export.open_sections.iter().any(|k| k == "audio");
+    d.click("export.audio.switch");
+    d.frames(2);
+    assert!(!d.app().ui.export.settings.include_audio, "the switch turned audio off");
+    assert_eq!(d.app().ui.export.open_sections.iter().any(|k| k == "audio"), open, "the section did not fold");
+    d.click("export.audio.switch");
+    d.frames(2);
+    assert!(d.app().ui.export.settings.include_audio);
+}

@@ -92,9 +92,28 @@ fn opts(labels: &[&str]) -> Vec<(String, bool)> {
 }
 
 fn section(ui: &mut egui::Ui, reg: &mut Reg, open: &mut Vec<String>, key: &str, title: &str, t: &Tokens) -> bool {
+    section_with_switch(ui, reg, open, key, title, t, None)
+}
+
+/// A section header with, at its right, an on/off switch (`export.<key>.switch`) for the part of the
+/// export the section controls. A click on the switch does not fold the section.
+fn section_with_switch(ui: &mut egui::Ui, reg: &mut Reg, open: &mut Vec<String>, key: &str, title: &str, t: &Tokens, switch: Option<&mut bool>) -> bool {
     let is_open = open.iter().any(|k| k == key);
-    let (r, now) = crate::widgets::section_header(ui, egui::Id::unique(("export-sec", key)), title, is_open, t, true);
+    let (r, mut now) = crate::widgets::section_header(ui, egui::Id::unique(("export-sec", key)), title, is_open, t, true);
     reg.add(format!("export.section.{key}"), r.rect, title);
+    if let Some(on) = switch {
+        let sw = egui::Rect::from_center_size(egui::pos2(r.rect.max.x - 22.0, r.rect.center().y), egui::vec2(28.0, 14.0));
+        let sr = ui.interact(sw, egui::Id::unique(("export-sec-switch", key)), egui::Sense::click());
+        if sr.clicked() {
+            *on = !*on;
+            now = is_open; // the click was on the switch, not the header
+        }
+        let (track, knob) = if *on { (t.accent, t.text) } else { (t.field_bg, t.text_dim) };
+        ui.painter().rect_filled(sw, 7.0, track);
+        let kx = if *on { sw.max.x - 7.0 } else { sw.min.x + 7.0 };
+        ui.painter().circle_filled(egui::pos2(kx, sw.center().y), 5.0, knob);
+        reg.add(format!("export.{key}.switch"), sw, title);
+    }
     if now != is_open {
         if now {
             open.push(key.into());
@@ -353,7 +372,7 @@ pub(super) fn settings_column(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: R
                 || s.format.is_mxf())
                 && !s.is_image_sequence()
                 && s.format != Format::Gif
-                && section(ui, &mut reg, &mut ex.open_sections, "audio", tl!("Audio"), &t)
+                && section_with_switch(ui, &mut reg, &mut ex.open_sections, "audio", tl!("Audio"), &t, Some(&mut s.include_audio))
             {
                 audio_section(ui, &mut reg, s, &t, seq_sr);
             }

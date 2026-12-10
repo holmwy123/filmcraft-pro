@@ -205,8 +205,11 @@ pub(super) fn is_export_busy(app: &FilmcraftApp) -> bool {
 
 pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
     let t = app.tokens;
-    let left = Rect::from_min_size(rect.min, vec2(300.0, rect.height()));
-    let right = Rect::from_min_max(pos2(rect.max.x - (rect.width() * 0.4).clamp(360.0, 640.0), rect.min.y), rect.max);
+    // the queue column is narrow, the settings keep a workable width, and the preview takes the rest:
+    // about 55 % of the window, so a wide window gives a large picture
+    let left = Rect::from_min_size(rect.min, vec2(260.0, rect.height()));
+    let right_w = (rect.width() * 0.55).min(rect.width() - 260.0 - 8.0 - 320.0).max(360.0);
+    let right = Rect::from_min_max(pos2(rect.max.x - right_w, rect.min.y), rect.max);
     let mid = Rect::from_min_max(pos2(left.max.x + 4.0, rect.min.y), pos2(right.min.x - 4.0, rect.max.y));
     for r in [left, mid, right] {
         ui.painter().rect_filled(r, t.radius, t.panel_bg);
