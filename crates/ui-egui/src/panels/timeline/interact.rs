@@ -1480,7 +1480,7 @@ pub(super) fn interact(app: &mut FilmcraftApp, ui: &mut egui::Ui, seq: &Sequence
         let max_height = (ui.ctx().content_rect().height() - 16.0).max(0.0);
         // The area is as tall as its content was last frame (up to the screen), so the popup knows its
         // size and opens with its top-left at the pointer, moving only as far as keeps it on screen.
-        let height_id = egui::Id::new("clip-menu-content-height");
+        let height_id = egui::Id::unique("clip-menu-content-height");
         let known: f32 = ui.ctx().data(|d| d.get_temp(height_id)).unwrap_or(0.0);
         let scroll = egui::ScrollArea::vertical().id_salt("clip-menu-scroll").max_height(max_height).min_scrolled_height(known.min(max_height)).show(ui, |ui| {
             ui.set_min_width(220.0);
