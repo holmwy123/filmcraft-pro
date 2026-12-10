@@ -131,6 +131,7 @@ pub fn hit_json(app: &FilmcraftApp, pos: Pos2, mods: egui::Modifiers) -> Value {
     let kind = match grab {
         Grab::Edge { kind, .. } => json!(kind.name()),
         Grab::Volume { .. } => json!("volume"),
+        Grab::Fade { .. } => json!("fade"),
         Grab::Other(_) => Value::Null,
     };
     match grab.hit() {

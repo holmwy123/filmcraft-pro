@@ -189,7 +189,12 @@ fn marquee_clips(seq: &Sequence, layout: &Layout, r: Rect) -> Vec<ClipId> {
 fn drag_is_locked(session: &filmcraft_engine::Session, seq: &Sequence, drag: &Drag) -> bool {
     let clips = match drag {
         Drag::Move { clips, track_delta, .. } => return move_is_locked(seq, clips, *track_delta),
-        Drag::Trim { clip, .. } | Drag::Stretch { clip, .. } | Drag::Remix { clip, .. } | Drag::Slip { clip, .. } | Drag::Slide { clip, .. } => vec![*clip],
+        Drag::Fade { clip, .. }
+        | Drag::Trim { clip, .. }
+        | Drag::Stretch { clip, .. }
+        | Drag::Remix { clip, .. }
+        | Drag::Slip { clip, .. }
+        | Drag::Slide { clip, .. } => vec![*clip],
         Drag::Roll { left, right, .. } => vec![*left, *right],
         Drag::Transition { id, .. } => return seq.all_tracks().any(|t| t.locked && t.transitions.iter().any(|tr| tr.id == *id)),
         _ => return false,
@@ -377,6 +382,7 @@ fn hover_cursor(app: &mut FilmcraftApp, ui: &mut egui::Ui, seq: &Sequence, layou
                 (_, Grab::Other(Hit::WorkArea { edge: None })) => CursorIcon::Grab,
                 (_, Grab::Volume { .. }) if tool == Tool::Pen || mods.command => CursorIcon::Crosshair,
                 (_, Grab::Volume { .. }) => CursorIcon::ResizeVertical,
+                (_, Grab::Fade { .. }) => CursorIcon::PointingHand,
                 (Tool::Razor, Grab::Other(Hit::Clip { .. })) => CursorIcon::Crosshair,
                 (Tool::Slip | Tool::Slide, Grab::Other(Hit::Clip { .. })) => CursorIcon::ResizeHorizontal,
                 (Tool::Hand, _) => CursorIcon::Grab,
@@ -385,6 +391,16 @@ fn hover_cursor(app: &mut FilmcraftApp, ui: &mut egui::Ui, seq: &Sequence, layou
             }
         };
         ctx.set_cursor_icon(cur);
+        // the fade handle a press here would grab
+        if let Grab::Fade { track, clip, edge } = g
+            && let Some(row) = layout.rows.iter().find(|r| r.track == track)
+            && let Some(it) = seq.track(track).and_then(|t| t.item(clip))
+        {
+            let r = crate::panels::timeline_hit::fade_handle_rect(layout, row.rect, it, edge);
+            ui.painter().rect_filled(r, 1.0, Color32::from_white_alpha(235));
+            ui.painter().rect_stroke(r, 1.0, Stroke::new(1.0, Color32::from_black_alpha(160)), egui::StrokeKind::Outside);
+            app.auto.add("timeline.fadeHandle", r, "Fade handle");
+        }
         // the edge a press here would grab, and the trim it starts (#259)
         if let Grab::Edge { track, clip, edge, kind } = g {
             crate::panels::trim_monitor::paint_hover_bracket(ui.painter(), seq, layout, track, clip, edge, kind);
@@ -445,6 +461,7 @@ fn press_action(app: &mut FilmcraftApp, ctx: &egui::Context, resp: &egui::Respon
         // a plain click on a Volume line selects the clip, as anywhere else on it
         let grab = match pressed.grab {
             Grab::Volume { .. } if resp.clicked() && !adding => Grab::Other(pressed.grab.hit()),
+            Grab::Fade { .. } if resp.clicked() => Grab::Other(pressed.grab.hit()),
             g => g,
         };
         start_drag(app, ctx, resp, seq, layout, grab, p, t, (pressed.v_scroll, pressed.a_scroll));
@@ -577,6 +594,8 @@ fn start_drag(
             crate::panels::timeline_volume::add_keyframe(app, seq, layout, clip, p.x);
             None
         }
+        // a fade handle only exists under the Selection tool; only a drag starts the dissolve
+        (_, Grab::Fade { clip, edge, .. }) => fade_start(seq, resp, clip, edge),
         (Tool::Slip, Grab::Other(Hit::Clip { clip, .. })) => Some(start_slip(app, ctx, resp, clip)),
         (Tool::Slide, Grab::Other(Hit::Clip { clip, .. })) => Some(Drag::Slide { clip, delta: Tick::ZERO }),
         (_, Grab::Other(Hit::Clip { clip, track, .. })) => {
@@ -823,6 +842,11 @@ fn drag_update(app: &mut FilmcraftApp, ui: &mut egui::Ui, resp: &egui::Response,
                 };
                 Some(Drag::Slip { clip, delta, preview })
             }
+            Drag::Fade { clip, edge, .. } => seq.find_item(clip).map(|(_, it)| {
+                let raw = if edge == filmcraft_edit::Edge::In { t_here - it.start } else { it.end() - t_here };
+                let fd = rate.frame_duration();
+                Drag::Fade { clip, edge, length: rate.snap_nearest(raw).clamp(fd, it.duration.max(fd)) }
+            }),
             Drag::Slide { clip, .. } => {
                 let origin = ctx.input(|i| i.pointer.press_origin()).map(|o| layout.tick_at(o.x)).unwrap_or(t_here);
                 Some(Drag::Slide { clip, delta: rate.snap_nearest(t_here - origin) })
@@ -909,7 +933,24 @@ fn drag_update(app: &mut FilmcraftApp, ui: &mut egui::Ui, resp: &egui::Response,
         }
         // a clip move or an edge trim shows its signed offset (and a trim the new length) in a tag
         // under the pointer
+        if let Some(Drag::Fade { clip, edge, length }) = &app.tl.drag
+            && let Some((tid, it)) = seq.find_item(*clip)
+            && let Some(row) = layout.rows.iter().find(|r| r.track == tid)
+        {
+            // the wedge grows over the clip from its edge, following the pointer
+            let (top, bottom) = (row.rect.min.y + 2.0, row.rect.max.y - 2.0);
+            let (x0, x1) = if *edge == filmcraft_edit::Edge::In {
+                (layout.x_of(it.start), layout.x_of(it.start + *length))
+            } else {
+                (layout.x_of(it.end()), layout.x_of(it.end() - *length))
+            };
+            let pts = vec![pos2(x0, top), pos2(x1, top), pos2(x0, bottom)];
+            ui.painter().add(egui::Shape::convex_polygon(pts, Color32::from_white_alpha(70), Stroke::new(1.0, Color32::from_white_alpha(200))));
+        }
         let tag = match &app.tl.drag {
+            Some(Drag::Fade { length, .. }) => {
+                Some(format!("{}  {}", tl!("duration"), crate::panels::slip_monitor::signed_timecode(app, *length).trim_start_matches('+')))
+            }
             Some(Drag::Move { offset, .. }) => Some(crate::panels::slip_monitor::signed_timecode(app, *offset)),
             Some(Drag::Trim { clip, edge, delta, .. }) => seq.find_item(*clip).map(|(_, it)| {
                 let dur = if *edge == filmcraft_edit::Edge::In { it.duration - *delta } else { it.duration + *delta };
@@ -971,6 +1012,11 @@ fn commit_drag(app: &mut FilmcraftApp, ctx: &egui::Context, resp: &egui::Respons
                 }
                 Drag::Roll { left, right, delta, .. } if delta != Tick::ZERO => Some(app.session.execute("timeline.roll", json!({"left": left.0, "right": right.0, "delta": delta.0}))),
                 Drag::Slip { clip, delta, .. } if delta != Tick::ZERO => Some(app.session.execute("timeline.slip", json!({"clip": clip.0, "delta": delta.0}))),
+                Drag::Fade { clip, edge, length } => Some(app.session.execute(
+                    "sequence.applyVideoTransition",
+                    json!({"clip": clip.0, "edge": if edge == filmcraft_edit::Edge::In {"in"} else {"out"}, "frames": seq.settings.frame_rate.frame_at(length).max(1),
+                           "align": if edge == filmcraft_edit::Edge::In {"start"} else {"end"}}),
+                )),
                 Drag::Slide { clip, delta } if delta != Tick::ZERO => Some(app.session.execute("timeline.slide", json!({"clip": clip.0, "delta": delta.0}))),
                 Drag::Transition { id, start, duration, .. } => {
                     let moved = seq.all_tracks().find_map(|tr| tr.transitions.iter().find(|x| x.id == id)).is_some_and(|x| (x.start, x.duration) != (start, duration));
@@ -1573,6 +1619,11 @@ pub(super) fn interact(app: &mut FilmcraftApp, ui: &mut egui::Ui, seq: &Sequence
     drop_targets(app, ui, seq, layout);
 
     app.auto.add("timeline.tracks", layout.content, "tracks");
+}
+
+/// The drag a press on a fade handle starts: the dissolve grows from one frame as the pointer moves.
+fn fade_start(seq: &Sequence, resp: &egui::Response, clip: ClipId, edge: filmcraft_edit::Edge) -> Option<Drag> {
+    resp.drag_started().then(|| Drag::Fade { clip, edge, length: seq.settings.frame_rate.frame_duration() })
 }
 
 #[cfg(test)]

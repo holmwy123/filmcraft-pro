@@ -286,6 +286,13 @@ pub enum Grab {
         track: TrackId,
         clip: ClipId,
     },
+    /// A video clip's fade handle (Selection tool): the small square just inside a clip's edge,
+    /// in its top corner. A drag grows a dissolve from that edge.
+    Fade {
+        track: TrackId,
+        clip: ClipId,
+        edge: Edge,
+    },
     /// Not an edge this tool trims: a clip body, a transition, an empty track, the ruler or
     /// nothing. A clip's `edge` may still be set, for tools that do something else there (Razor,
     /// Slip…).
@@ -297,7 +304,7 @@ impl Grab {
     pub fn hit(self) -> Hit {
         match self {
             Grab::Edge { track, clip, edge, .. } => Hit::Clip { track, clip, edge: Some(edge) },
-            Grab::Volume { track, clip } => Hit::Clip { track, clip, edge: None },
+            Grab::Volume { track, clip } | Grab::Fade { track, clip, .. } => Hit::Clip { track, clip, edge: None },
             Grab::Other(h) => h,
         }
     }
@@ -313,6 +320,12 @@ pub fn grab_at(seq: &Sequence, layout: &Layout, pos: Pos2, tool: Tool, mods: Mod
         && super::timeline_volume::on_line(seq, layout, clip, pos)
     {
         return Grab::Volume { track, clip };
+    }
+    if let Hit::Clip { edge: None, .. } = h
+        && tool == Tool::Selection
+        && let Some((track, clip, edge)) = fade_handle_at(seq, layout, pos)
+    {
+        return Grab::Fade { track, clip, edge };
     }
     let Hit::Clip { track, clip, edge: Some(edge) } = h else { return Grab::Other(h) };
     let kind = match tool {
@@ -331,6 +344,40 @@ pub fn grab_at(seq: &Sequence, layout: &Layout, pos: Pos2, tool: Tool, mods: Mod
         _ => return Grab::Other(h),
     };
     Grab::Edge { track, clip, edge, kind }
+}
+
+/// How far inside a clip's edge its fade handle starts, and its size. The handle sits clear of the
+/// 7 px edge zone, so a slight miss trims instead (spec 2.4).
+const FADE_INSET: f32 = 8.0;
+const FADE_W: f32 = 9.0;
+const FADE_H: f32 = 8.0;
+
+/// The fade handle at `edge` of `it`, on a row at `row`: a small square in the top corner.
+pub fn fade_handle_rect(layout: &Layout, row: Rect, it: &filmcraft_project::TrackItem, edge: Edge) -> Rect {
+    let y = row.min.y + 2.0;
+    let x = match edge {
+        Edge::In => layout.x_of(it.start) + FADE_INSET,
+        Edge::Out => layout.x_of(it.end()) - FADE_INSET - FADE_W,
+    };
+    Rect::from_min_size(pos2(x, y), vec2(FADE_W, FADE_H))
+}
+
+/// The fade handle under `pos`: on an unlocked video track, wide enough for both of its handles.
+pub fn fade_handle_at(seq: &Sequence, layout: &Layout, pos: Pos2) -> Option<(TrackId, ClipId, Edge)> {
+    if !layout.content.contains(pos) {
+        return None;
+    }
+    let row = layout.row_at(pos.y)?;
+    let tr = seq.track(row.track).filter(|t| t.kind == filmcraft_project::TrackKind::Video && !t.locked)?;
+    tr.items.iter().find_map(|it| {
+        if layout.x_of(it.end()) - layout.x_of(it.start) < 2.0 * (FADE_INSET + FADE_W) + 8.0 {
+            return None;
+        }
+        [Edge::In, Edge::Out]
+            .into_iter()
+            .find(|e| fade_handle_rect(layout, row.rect, it, *e).expand2(vec2(2.0, 2.0)).contains(pos))
+            .map(|e| (row.track, it.id, e))
+    })
 }
 
 /// A roll of the cut at `clip`'s `edge`, or a regular trim when no clip touches that cut on the

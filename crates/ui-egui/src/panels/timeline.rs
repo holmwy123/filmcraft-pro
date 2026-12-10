@@ -182,6 +182,13 @@ pub enum Drag {
         /// drag frame, so letting go of both at once still copies).
         copy: bool,
     },
+    /// The fade handle of a video clip's edge dragged inward: on release a dissolve of `length`
+    /// that ends at the cut (starts at it for an In edge).
+    Fade {
+        clip: ClipId,
+        edge: filmcraft_edit::Edge,
+        length: Tick,
+    },
     Trim {
         clip: ClipId,
         edge: filmcraft_edit::Edge,

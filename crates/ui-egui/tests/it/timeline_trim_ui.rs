@@ -6,6 +6,7 @@
 use crate::support::{Drive, Launch, driver, pointer_drag, screenshot};
 use egui::{CursorIcon, Pos2, pos2};
 use filmcraft_project::ClipId;
+use filmcraft_time::Tick;
 use filmcraft_ui_egui::FilmcraftApp;
 use serde_json::{Value, json};
 
@@ -904,4 +905,33 @@ fn dragging_an_edge_shows_the_two_up_with_offset_and_duration() {
     push(&mut d, button(pos2(from.x - by, y), false));
     d.frames(3);
     assert!(!d.has("edgeTrim.outgoing"), "the normal monitor is back after the release");
+}
+
+/// Spec 2.4: a small square appears just inside a video clip's edge in its top corner; dragging it
+/// inward makes a dissolve of that length that ends at the cut, and a press a little lower on the
+/// same edge still trims.
+#[test]
+fn the_fade_handle_makes_a_dissolve_of_the_dragged_length() {
+    let mut d = Driver::demo_snap_off();
+    let last = d.app().session.active_sequence().unwrap().video_tracks[0].items.last().unwrap().id.0;
+    let (x0, x1, y) = d.edges(last);
+    assert!(!d.has("timeline.fadeHandle"), "no handle until the pointer is over one");
+    let near = pos2(x1 - 12.0, y - 4.0);
+    d.hover(near);
+    assert!(d.has("timeline.fadeHandle"), "the handle shows near the top corner");
+    let el = d.ok("ui.elements", json!({"prefix": "timeline.fadeHandle"}));
+    let r = el[0]["rect"].as_array().expect("rect").iter().map(|v| v.as_f64().unwrap() as f32).collect::<Vec<_>>();
+    let start = pos2(r[0] + r[2] / 2.0, r[1] + r[3] / 2.0);
+    let by = ((x1 - x0) / 3.0).round();
+    let before = d.app().session.active_sequence().unwrap().video_tracks[0].transitions.len();
+    let (tpp, frame) = (d.ticks_per_px(last), d.frame());
+    d.drag(start, pos2(start.x - by, start.y), by as usize);
+    let seq = d.app().session.active_sequence().unwrap();
+    let tr = &seq.video_tracks[0];
+    assert_eq!(tr.transitions.len(), before + 1, "one dissolve was made");
+    let (_, it) = seq.find_item(ClipId(last)).unwrap();
+    let t = tr.transitions.iter().find(|t| t.from == Some(ClipId(last))).expect("it fades the dragged clip out");
+    assert!(t.end() <= it.end() + Tick(1), "it ends at the cut");
+    let want = f64::from(by) * tpp;
+    assert!((t.duration.0 as f64 - want).abs() <= 2.0 * frame as f64 + want * 0.15, "length follows the pointer: {} vs {want}", t.duration.0);
 }
