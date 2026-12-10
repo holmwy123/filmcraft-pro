@@ -181,3 +181,20 @@ fn hsl_refine_blur_softens_the_key() {
     let speck = img.get(3, 3);
     assert!(speck[0] > speck[1], "speckle left alone after denoise: {speck:?}");
 }
+
+/// HSL Secondary is on for a clip that has not touched it (the default): with nothing to correct it
+/// leaves the picture exactly as with it off, and it stops being skipped as soon as it corrects.
+#[test]
+fn hsl_secondary_on_by_default_changes_nothing_until_it_corrects() {
+    let run = |params: &[(&str, ParamValue)]| {
+        let mut img = keyed_image();
+        apply(&mut img, &lumetri(params), &cx(WorkingSpace::Rec709));
+        img.px
+    };
+    let key = [("hsl_hue", F(0.0)), ("hsl_hue_range", F(40.0))];
+    let off = run(&[("hsl_on", ParamValue::Bool(false)), key[0].clone(), key[1].clone()]);
+    let idle = run(&[("hsl_on", ParamValue::Bool(true)), key[0].clone(), key[1].clone()]);
+    assert!(idle == off, "nothing corrected, nothing changed");
+    let shifted = run(&[("hsl_on", ParamValue::Bool(true)), key[0].clone(), key[1].clone(), ("hsl_hue_shift", F(120.0))]);
+    assert!(shifted != off, "a hue shift inside the key changes the picture");
+}

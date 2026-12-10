@@ -611,7 +611,7 @@ impl FxOp {
                     ws.iter().chain(&wm).chain(&wh).any(|v| v.abs() > 1e-5) || (ls.abs() + lm.abs() + lh.abs() > 1e-5)
                 };
 
-                let hsl_on = b(e, "hsl_on");
+                let hsl_on = b(e, "hsl_on") && !crate::effects::hsl_is_neutral(e, cx);
 
                 let gpu_capable = !is_hdr && !has_input_lut && !has_look_lut && look == 0 && sharpen.abs() <= 1e-3 && !has_curves && !has_wheels && !hsl_on;
 

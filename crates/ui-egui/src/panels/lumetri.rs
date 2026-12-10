@@ -303,7 +303,7 @@ fn open_section(
     sec: &'static str,
     out: &mut Vec<&'static str>,
 ) -> bool {
-    let on = e.param(param).and_then(|p| p.value.as_bool()).unwrap_or(param != "hsl_on");
+    let on = e.param(param).and_then(|p| p.value.as_bool()).unwrap_or(true);
     let (open, toggled) = section(ui, app, name, on);
     if toggled {
         out.push(sec);

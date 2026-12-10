@@ -271,7 +271,7 @@ fn set_section(s: &mut Session, p: &Value) -> Result<Value> {
         .active_sequence()
         .and_then(|q| q.find_item(clip))
         .and_then(|(_, it)| it.effects.get(idx).and_then(|e| e.param(param)).and_then(|v| v.value.as_bool()))
-        .unwrap_or(param != "hsl_on");
+        .unwrap_or(true);
     let v = bool_p(p, "on").unwrap_or(!cur);
     set_lumetri_param(s, clip, idx, param, ParamValue::Bool(v), "Color Grading Section")?;
     Ok(json!({"clip": clip.0, "param": param, "on": v}))

@@ -1451,6 +1451,17 @@ fn hsl_key(v: [f32; 3], hc: f32, hr: f32, smin: f32, lmin: f32, lmax: f32, soft:
     mh * ms * ml
 }
 
+/// HSL Secondary is on, as it is for a clip that has not touched it, but corrects nothing: with no
+/// temperature, tint, saturation or hue change (and no mask view) the key picks pixels it then
+/// leaves as they are, so the whole step can be skipped.
+pub(crate) fn hsl_is_neutral(e: &EffectInstance, cx: &FxCtx) -> bool {
+    f(e, "hsl_temp", cx).abs() < 1e-6
+        && f(e, "hsl_tint", cx).abs() < 1e-6
+        && (f(e, "hsl_sat", cx) - 100.0).abs() < 1e-6
+        && f(e, "hsl_hue_shift", cx).abs() < 1e-6
+        && choice(e, "hsl_show_mask") == 0
+}
+
 /// Color Grading ▸ HSL Secondary: key on hue / saturation / lightness, Refine (Denoise, Blur) the key,
 /// then correct inside it (or show the mask).
 ///
@@ -1459,7 +1470,7 @@ fn hsl_key(v: [f32; 3], hc: f32, hr: f32, smin: f32, lmin: f32, lmax: f32, soft:
 /// - **Blur** softens the key's edges: a Gaussian (σ up to 20 px at full resolution, three box
 ///   passes) on the key.
 fn hsl_secondary(img: &mut Image, e: &EffectInstance, cx: &FxCtx) {
-    if !b(e, "hsl_on") {
+    if !b(e, "hsl_on") || hsl_is_neutral(e, cx) {
         return;
     }
     let gs = grade_space(e, cx, "curves_hdr_range");

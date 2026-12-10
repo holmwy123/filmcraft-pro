@@ -50,7 +50,7 @@ fn tabulable(e: &EffectInstance, t: Tick, left_out: &mut Vec<&'static str>) -> E
         note("Sharpen");
     }
     set(&mut e, "sharpen", ParamValue::Float(0.0));
-    if on(&e, "hsl_on", false) && (param_f(&e, "hsl_denoise", t) > 0.0 || param_f(&e, "hsl_blur", t) > 0.0) {
+    if on(&e, "hsl_on", true) && (param_f(&e, "hsl_denoise", t) > 0.0 || param_f(&e, "hsl_blur", t) > 0.0) {
         note("HSL Secondary Denoise and Blur");
     }
     set(&mut e, "hsl_denoise", ParamValue::Float(0.0));
