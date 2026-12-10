@@ -344,7 +344,7 @@ struct NumberOptions {
     suffix: &'static str,
 }
 
-fn number(ui: &mut egui::Ui, elems: &mut Elems, pre: &str, p: &mut Value, key: &str, label: &str, options: NumberOptions) {
+fn number(ui: &mut egui::Ui, elems: &mut Elems, pre: &str, p: &mut Value, key: &str, label: &str, options: NumberOptions) -> egui::Response {
     ui.horizontal(|ui| {
         ui.label(label);
         let mut v = p.get(key).and_then(Value::as_f64).unwrap_or(0.0);
@@ -353,7 +353,9 @@ fn number(ui: &mut egui::Ui, elems: &mut Elems, pre: &str, p: &mut Value, key: &
         if r.changed() {
             p[key] = json!(v);
         }
-    });
+        r
+    })
+    .inner
 }
 
 fn frames(ui: &mut egui::Ui, elems: &mut Elems, pre: &str, p: &mut Value, key: &str, label: &str, fps: f64) {
@@ -392,9 +394,24 @@ pub fn show(app: &mut FilmcraftApp, ctx: &egui::Context) {
     // the title is translated; the window keeps one id whatever the interface language
     let id = egui::Id::unique(("clip-dialog", pre));
     let accent = app.tokens.accent;
-    egui::Window::new(title).id(id).collapsible(false).resizable(false).default_width(360.0).centered(ctx).show(ctx, |ui| {
+    let mut body = |ui: &mut egui::Ui| {
         let p = &mut d.params;
         let mut valid = true;
+        if pre == "speedDuration" {
+            // a small dialog: its title on the left, an X to close it
+            ui.set_width(300.0);
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(title).strong());
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let r = ui.add(egui::Button::new("✕").frame(false)).on_hover_text(tl!("Close"));
+                    push(&mut elems, format!("{pre}.close"), &r, "Close");
+                    if r.clicked() {
+                        action = Some("cancel");
+                    }
+                });
+            });
+            ui.add_space(4.0);
+        }
         match d.command.as_str() {
             "edit.pasteAttributes" | "edit.removeAttributes" => {
                 let (v, a) = (d.info["video"].as_bool().unwrap_or(true), d.info["audio"].as_bool().unwrap_or(true));
@@ -623,7 +640,13 @@ pub fn show(app: &mut FilmcraftApp, ctx: &egui::Context) {
                 }
             }
             "clip.speedDuration" => {
-                number(ui, &mut elems, pre, p, "speed", tl!("Speed:"), NumberOptions { range: 0.01..=100_000.0, suffix: " %" });
+                let r = number(ui, &mut elems, pre, p, "speed", tl!("Speed:"), NumberOptions { range: 0.01..=100_000.0, suffix: " %" });
+                // the speed is where you type first: focused when the dialog opens
+                let focused = egui::Id::unique("speed-dialog-focused");
+                if !ui.ctx().data(|d| d.get_temp::<bool>(focused)).unwrap_or(false) {
+                    r.request_focus();
+                    ui.ctx().data_mut(|d| d.insert_temp(focused, true));
+                }
                 // Both fields describe the same source span. Keep typed text until the speed
                 // changes, so incomplete input survives frames and cannot accidentally apply.
                 let (dur, was, fps) =
@@ -709,7 +732,13 @@ pub fn show(app: &mut FilmcraftApp, ctx: &egui::Context) {
                 action = Some("ok");
             }
         });
-    });
+    };
+    if pre == "speedDuration" {
+        // the rest of the app is greyed out while it is open
+        egui::Modal::new(id).backdrop_color(egui::Color32::from_black_alpha(110)).show(ctx, |ui| body(ui));
+    } else {
+        egui::Window::new(title).id(id).collapsible(false).resizable(false).default_width(360.0).centered(ctx).show(ctx, body);
+    }
     for (id, r, l) in elems {
         app.auto.add_response(&id, &r, &l);
     }
@@ -726,6 +755,7 @@ pub fn show(app: &mut FilmcraftApp, ctx: &egui::Context) {
         ctx.data_mut(|d| {
             d.remove::<bool>(egui::Id::unique("nest-name-focused"));
             d.remove::<bool>(egui::Id::unique("rename-name-focused"));
+            d.remove::<bool>(egui::Id::unique("speed-dialog-focused"));
         });
     }
     match action {

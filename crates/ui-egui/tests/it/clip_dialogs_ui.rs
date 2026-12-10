@@ -891,3 +891,22 @@ fn a_dropped_project_file_opens_and_asks_about_unsaved_changes() {
     d.click("openProject.dontSave");
     assert!(d.path().is_some_and(|p| p.ends_with("B.FCPROJ")));
 }
+
+/// Spec 17.6: the Speed dialog has an X, the speed field is focused when it opens, and the X closes
+/// it without applying anything.
+#[test]
+fn the_speed_dialog_has_an_x_and_focuses_the_speed_field() {
+    let mut d = Driver::demo();
+    let c = d.v1(0);
+    d.exec("timeline.select", json!({"clips": [c.id.0]}));
+    d.menu("clip.speedDuration");
+    d.frames(3);
+    assert!(d.has("speedDuration.close"), "an X to close it");
+    let focused = d.harness.ctx.memory(|m| m.focused());
+    let speed = d.ok("ui.elements", json!({"prefix": "speedDuration.speed"}));
+    let id = speed[0]["widgetId"].as_str().expect("widget id").to_string();
+    assert_eq!(focused.map(|f| format!("{:016x}", f.value())), Some(id), "the speed field has the focus: {speed}");
+    d.click("speedDuration.close");
+    assert!(d.app().ui.clip_dialog.is_none());
+    assert_eq!(d.v1(0).speed, 1.0, "closing applies nothing");
+}
