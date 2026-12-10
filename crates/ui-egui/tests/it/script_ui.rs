@@ -2788,6 +2788,9 @@ fn help_edits_and_marks_reset_on_navigation_without_touching_project_history() {
     driver.ok("ui.click", json!({"id":"script.help.showScript"}));
     let source_bin = driver.harness.state().session.project.root.parent_of(filmcraft_project::ItemId(source));
     driver.harness.state_mut().ui.project_panel.bin = source_bin.map(|id| id.0);
+    // the marks counted below are the ones in view: the status bar (on by default) takes the
+    // room of the last visible one, and what is being checked is the script, not the chrome
+    driver.harness.state_mut().ui.show_status_bar = false;
     driver.exec("project.view.set", json!({"view":"icon"}));
     driver.frames(4);
     let original = driver.harness.state().session.project.clone();
