@@ -756,6 +756,7 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 pub fn discard_jobs(s: &mut Session) {
     use std::sync::atomic::Ordering;
     crate::pin_track::discard_jobs(s);
+    crate::transcript::discard_jobs(s);
     for pj in std::mem::take(&mut s.mask_jobs) {
         if let Some(j) = s.jobs.iter().find(|j| j.id == pj.job) {
             j.progress.cancel.store(true, Ordering::Relaxed);

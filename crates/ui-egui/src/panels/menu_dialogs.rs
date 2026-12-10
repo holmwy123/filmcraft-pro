@@ -1076,6 +1076,10 @@ fn run(app: &mut FilmcraftApp, d: &ClipDialogDraft) -> Result<Option<String>, St
             if cmd == "sequence.transcribe" && q["language"] == "auto" {
                 q.as_object_mut().map(|m| m.remove("language"));
             }
+            if cmd == "sequence.transcribe" {
+                // runs as a job with a progress row instead of freezing the window
+                q["background"] = json!(true);
+            }
             s.execute(cmd, q).map_err(|e| e.to_string())?;
             Ok(None)
         }

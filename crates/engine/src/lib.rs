@@ -583,6 +583,8 @@ pub struct Session {
     pub media_jobs: Vec<proxies::PendingJob>,
     /// Mask tracking jobs whose keyframes are still being written.
     pub mask_jobs: Vec<masks::PendingTrack>,
+    /// Transcriptions running on their own threads, see [`transcript::poll`].
+    pub transcript_jobs: Vec<transcript::PendingTranscript>,
     /// Running pin-tracking jobs (`tracking.pin`).
     pub pin_jobs: Vec<pin_track::PendingPin>,
     /// Scene Edit Detection jobs whose results are applied when they finish.
@@ -699,6 +701,7 @@ impl Session {
             offline: Default::default(),
             media_jobs: Vec::new(),
             mask_jobs: Vec::new(),
+            transcript_jobs: Vec::new(),
             pin_jobs: Vec::new(),
             scene_jobs: Vec::new(),
             presets: Default::default(),
@@ -808,6 +811,7 @@ impl Session {
         proxies::poll(self);
         masks::poll(self);
         pin_track::poll(self);
+        transcript::poll(self);
         scene_detect::poll(self);
         export_tools::pump_queue(self, false);
         panels::log_jobs(self);
@@ -896,9 +900,10 @@ impl Session {
         let spec = commands::find(id).ok_or_else(|| EngineError::UnknownCommand(id.to_string()))?;
         // headless sessions (CLI, MCP, control channel) have no UI frame loop calling
         // `poll_persistence`: apply background mask tracking before each command (#3302)
-        if self.exec_depth == 0 && !(self.mask_jobs.is_empty() && self.pin_jobs.is_empty()) {
+        if self.exec_depth == 0 && !(self.mask_jobs.is_empty() && self.pin_jobs.is_empty() && self.transcript_jobs.is_empty()) {
             masks::poll(self);
             pin_track::poll(self);
+            transcript::poll(self);
         }
         let journal = spec.journal && !commands::reports_only(id, &params);
         if self.exec_depth == 0 && journal && self.trim_play.active() {

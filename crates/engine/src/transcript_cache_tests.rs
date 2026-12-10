@@ -373,3 +373,29 @@ fn a_transcript_too_large_for_the_cache_is_kept_in_the_project() {
     assert!(entries(&cache).is_empty(), "an entry the reader refuses was written");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn a_background_transcription_shows_as_a_job_and_lands_as_one_undo_step() {
+    let dir = tmp_dir("transcript-background");
+    let cache = dir.join("cache");
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = write_wav(&dir.join("Talk.wav"), 330.0);
+    let (mut s, rec) = project(&cache, "model-a");
+    let item = import(&mut s, &file);
+    let r = generate(&mut s, item, json!({"background": true}));
+    let job = r["job"].as_u64().unwrap_or_else(|| panic!("{r}"));
+    assert!(s.jobs.iter().any(|j| j.id == job), "the work is listed as a job");
+    for _ in 0..200 {
+        if s.jobs.iter().find(|j| j.id == job).is_some_and(|j| j.progress.finished.load(Ordering::Relaxed)) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    }
+    // the next command applies the finished transcript
+    s.execute("transcript.inspect", json!({})).ok();
+    assert_eq!(rec.runs.load(Ordering::SeqCst), 1);
+    assert!(s.project.transcripts.contains_key(&item), "the transcript reached the project");
+    let before = s.project.transcripts.len();
+    s.execute("edit.undo", json!({})).unwrap();
+    assert!(s.project.transcripts.len() < before, "one undo removes it");
+}

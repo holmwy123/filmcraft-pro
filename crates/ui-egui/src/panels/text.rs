@@ -618,7 +618,7 @@ fn transcript(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
             if let Some(prompt) = speech_model_prompt(&mut app.session) {
                 app.ui.model_prompt = Some(prompt);
             } else {
-                actions.push(("transcript.generate".into(), json!({})));
+                actions.push(("transcript.generate".into(), json!({"background": true})));
             }
         } else if !available {
             resp.on_hover_text(note);

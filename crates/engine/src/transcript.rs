@@ -250,6 +250,8 @@ fn generate(s: &mut Session, p: &Value) -> Result<Value> {
     let mut done: Vec<(ItemId, Transcript)> = Vec::new();
     let mut skipped = Vec::new();
     let mut cached = Vec::new();
+    let background = bool_p(p, "background").unwrap_or(false);
+    let mut work: Vec<Work> = Vec::new();
     for item in items {
         let key = cache.as_ref().filter(|_| may_use_cache(s, item)).and_then(|_| cache_key(s, item, &model, &opts));
         if let (Some(dir), Some(key)) = (&cache, &key)
@@ -273,6 +275,12 @@ fn generate(s: &mut Session, p: &Value) -> Result<Value> {
             skipped.push(item.0);
             continue;
         };
+        if background {
+            // the audio is read here; the recogniser runs on its own thread (see `start_background`)
+            let store_key = key.filter(|k| audio.from_file && current_identity(s, item) == Some(k.identity));
+            work.push(Work { item, audio: audio.samples, key: store_key });
+            continue;
+        }
         let mut tr = rec.transcribe(&audio.samples, &opts, &mut |_, _| true).map_err(speech_err)?;
         tr.normalize();
         // Stored only if the audio came from the file itself, and the file still is what the key
@@ -288,6 +296,10 @@ fn generate(s: &mut Session, p: &Value) -> Result<Value> {
         }
         done.push((item, tr));
     }
+    if !work.is_empty() {
+        let rec = t.clone().ok_or_else(|| EngineError::Other("the speech model did not load".into()))?;
+        return start_background(s, Batch { rec, opts, cache, work, ready: done, skipped, cached });
+    }
     if done.is_empty() {
         return Err(EngineError::Other("none of the clips has audio to transcribe".into()));
     }
@@ -302,6 +314,145 @@ fn generate(s: &mut Session, p: &Value) -> Result<Value> {
         Ok(())
     })?;
     Ok(json!({"items": report, "skipped": skipped, "cached": cached}))
+}
+
+/// One item's audio waiting for the recogniser, and the cache entry its transcript may fill.
+struct Work {
+    item: ItemId,
+    audio: Vec<f32>,
+    key: Option<crate::transcript_cache::Key>,
+}
+
+/// A transcription running on its own thread (`transcript.generate {"background": true}`): the
+/// finished transcripts are written to the project, as one undo step, by [`poll`].
+pub struct PendingTranscript {
+    job: u64,
+    /// `Session::document_epoch` when it started; a different value means the project was replaced.
+    epoch: u64,
+    /// Filled when the thread ends: the transcripts, or why there are none.
+    results: Arc<std::sync::Mutex<Option<std::result::Result<Vec<(ItemId, Transcript)>, String>>>>,
+    /// Transcripts already in hand (reused from the cache), applied together with the new ones.
+    ready: Vec<(ItemId, Transcript)>,
+}
+
+fn lock<T>(m: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Everything a background run needs besides the session.
+struct Batch {
+    rec: Arc<dyn Transcriber>,
+    opts: Options,
+    cache: Option<std::path::PathBuf>,
+    work: Vec<Work>,
+    ready: Vec<(ItemId, Transcript)>,
+    skipped: Vec<u64>,
+    cached: Vec<u64>,
+}
+
+/// Run the recogniser over `work` on a thread, with a job that shows progress and can be cancelled.
+fn start_background(s: &mut Session, b: Batch) -> Result<Value> {
+    let Batch { rec, opts, cache, work, ready, skipped, cached } = b;
+    use std::sync::atomic::Ordering;
+    let id = s.jobs.iter().map(|j| j.id).max().unwrap_or(0) + 1;
+    let job = crate::Job { id, label: "Transcribe".into(), progress: Default::default(), result: Default::default() };
+    let n = work.len();
+    job.progress.total.store(n as u64 * 100, Ordering::Relaxed);
+    let results = Arc::new(std::sync::Mutex::new(None));
+    let (prog, res, out) = (job.progress.clone(), job.result.clone(), results.clone());
+    let items: Vec<u64> = work.iter().map(|w| w.item.0).collect();
+    let run = move || {
+        let mut got: Vec<(ItemId, Transcript)> = Vec::new();
+        let mut failure: Option<String> = None;
+        for (i, w) in work.into_iter().enumerate() {
+            let base = i as u64 * 100;
+            let r = rec.transcribe(&w.audio, &opts, &mut |frac, status| {
+                prog.done.store(base + (frac.clamp(0.0, 1.0) * 100.0) as u64, Ordering::Relaxed);
+                *lock(&prog.status) = format!("{status} (clip {} of {n})", i + 1);
+                !prog.cancel.load(Ordering::Relaxed)
+            });
+            match r {
+                Ok(mut tr) => {
+                    tr.normalize();
+                    if let (Some(dir), Some(key)) = (&cache, &w.key)
+                        && let Err(e) = crate::transcript_cache::store(dir, key, &tr)
+                    {
+                        log::warn!("could not cache the transcript of item {}: {e}", w.item.0);
+                    }
+                    got.push((w.item, tr));
+                }
+                Err(e) => {
+                    failure = Some(if prog.cancel.load(Ordering::Relaxed) { "Cancelled".to_string() } else { e.to_string() });
+                    break;
+                }
+            }
+            prog.done.store(base + 100, Ordering::Relaxed);
+        }
+        let finished_ok = failure.is_none();
+        *lock(&prog.status) = match &failure {
+            Some(e) => e.clone(),
+            None => format!("Transcribed {} clip(s)", got.len()),
+        };
+        prog.finished.store(true, Ordering::Relaxed);
+        *lock(&res) = Some(match &failure {
+            Some(e) => Err(e.clone()),
+            None => Ok(filmcraft_export::Report::default()),
+        });
+        // what was finished before a stop is kept
+        *lock(&out) = Some(if got.is_empty() && !finished_ok { Err(failure.unwrap_or_default()) } else { Ok(got) });
+    };
+    let run = crate::export_tools::guard_job(job.progress.clone(), job.result.clone(), run);
+    s.jobs.push(job);
+    s.transcript_jobs.push(PendingTranscript { job: id, epoch: s.document_epoch, results, ready });
+    std::thread::Builder::new().name("filmcraft-transcribe".into()).spawn(run).map_err(|e| EngineError::Other(e.to_string()))?;
+    Ok(json!({"job": id, "items": items, "skipped": skipped, "cached": cached}))
+}
+
+/// Write the transcripts of finished background jobs to the project (one undo step per job) and drop
+/// jobs started on a project that has since been replaced. Called with the other background polls.
+pub fn poll(s: &mut Session) {
+    let mut i = 0;
+    while i < s.transcript_jobs.len() {
+        if s.transcript_jobs[i].epoch != s.document_epoch {
+            let pj = s.transcript_jobs.remove(i);
+            if let Some(j) = s.jobs.iter().find(|j| j.id == pj.job) {
+                j.progress.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+            continue;
+        }
+        let finished = lock(&s.transcript_jobs[i].results).take();
+        let Some(r) = finished else {
+            i += 1;
+            continue;
+        };
+        let pj = s.transcript_jobs.remove(i);
+        let mut all = pj.ready;
+        match r {
+            Ok(got) => all.extend(got),
+            Err(e) => s.error_toast("transcript.generate", e),
+        }
+        if all.is_empty() {
+            continue;
+        }
+        let r = s.edit("Transcribe", move |pr, _| {
+            for (item, t) in all {
+                pr.transcripts.insert(item, Arc::new(t));
+            }
+            Ok(())
+        });
+        if let Err(e) = r {
+            s.error_toast("transcript.generate", e.to_string());
+        }
+    }
+}
+
+/// Stop every pending background transcription (the project is being replaced).
+pub fn discard_jobs(s: &mut Session) {
+    for pj in std::mem::take(&mut s.transcript_jobs) {
+        if let Some(j) = s.jobs.iter().find(|j| j.id == pj.job) {
+            j.progress.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
 }
 
 /// Enabled audio placements, including media inside nested sequences, without recursive walks.
@@ -628,7 +779,7 @@ pub fn commands() -> Vec<CommandSpec> {
             "transcript.generate",
             "Transcribe…",
             &["Sequence", "Transcript"],
-            r#"{"items":[id]?,"model":"whisper-base"?,"language":"en|auto"?,"diarize":bool?,"maxSpeakers":n?}"#,
+            r#"{"items":[id]?,"model":"whisper-base"?,"language":"en|auto"?,"diarize":bool?,"maxSpeakers":n?,"background":bool (a job with progress; the transcripts land when it finishes)?}"#,
             can_transcribe,
             generate,
             true,
