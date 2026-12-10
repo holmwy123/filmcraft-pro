@@ -83,6 +83,9 @@ fn transcript_tab_selects_and_extracts_words() {
     let ids = d.ids("text.transcript.word.");
     assert_eq!(ids.len(), 4, "{ids:?}");
     d.snapshot("words");
+    // the speaker's column is to the left of the words (spec 18.1)
+    let (hx, wx) = (d.expect_rect("text.transcript.paragraph.0")[0], d.expect_rect("text.transcript.word.0")[0]);
+    assert!(hx + 40.0 < wx, "speaker column {hx} sits left of the words {wx}");
 
     d.ok("ui.click", json!({"id": "text.transcript.word.1"}));
     d.frames(3);

@@ -668,7 +668,7 @@ fn transcript(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
 
     // ---- paragraphs of words
     let list = Rect::from_min_max(pos2(rect.min.x + 6.0, bar.max.y + 8.0), pos2(rect.max.x - 6.0, rect.max.y - 4.0));
-    ui.painter().rect_filled(list, 3.0, t.app_bg);
+    ui.painter().rect_filled(list, 3.0, t.panel_bg);
     let ph = app.session.playhead();
     let current = filmcraft_edit::transcript::word_at(words, ph);
     let paras = &content.paragraphs;
@@ -679,33 +679,40 @@ fn transcript(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
         ui.set_width(list.width() - 16.0);
         for (pi, pr) in paras.iter().enumerate() {
             let w0 = &words[pr.start];
-            let head = format!("{}  {}", w0.speaker.as_deref().unwrap_or(tl!("Speaker")), format_time(w0.start, rate, df, TimeDisplay::Timecode, 48_000));
-            let hr = ui.label(egui::RichText::new(head).size(11.0).color(t.text_dim).strong());
-            app.auto.add(&format!("text.transcript.paragraph.{pi}"), hr.rect, "Paragraph");
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = vec2(4.0, 3.0);
-                for i in pr.clone() {
-                    let w = &words[i];
-                    let in_sel = sa.is_some_and(|a| i >= a) && sb.is_some_and(|b| i <= b);
-                    let hit = highlights.get(i).copied().unwrap_or(false);
-                    let mut text = egui::RichText::new(&w.text).size(13.0).color(if Some(i) == current { t.hot_text } else { t.text });
-                    if in_sel {
-                        text = text.background_color(t.row_selected);
-                    } else if hit {
-                        text = text.background_color(t.hover);
-                    }
-                    let resp = ui.add(egui::Label::new(text).sense(Sense::click()));
-                    app.auto.add(&format!("text.transcript.word.{i}"), resp.rect, &w.text);
-                    if resp.clicked() {
-                        let shift = ui.input(|inp| inp.modifiers.shift);
-                        app.ui.transcript_sel = Some(match (shift, sel) {
-                            (true, Some((a, _))) => (a, i),
-                            _ => (i, i),
-                        });
-                        let (a, b) = app.ui.transcript_sel.unwrap_or((i, i));
-                        actions.push(("transcript.select".into(), json!({"from": a.min(b), "to": a.max(b)})));
-                    }
-                }
+            let speaker = w0.speaker.as_deref().unwrap_or(tl!("Unknown")).to_string();
+            let when = format_time(w0.start, rate, df, TimeDisplay::Timecode, 48_000);
+            // two columns: the speaker on the left; the time (small, grey) and the words on the right
+            ui.horizontal_top(|ui| {
+                let hr = ui.add_sized(vec2(84.0, 18.0), egui::Label::new(egui::RichText::new(speaker).size(12.0).color(t.text_dim).strong()).truncate());
+                app.auto.add(&format!("text.transcript.paragraph.{pi}"), hr.rect, "Paragraph");
+                ui.vertical(|ui| {
+                    ui.label(egui::RichText::new(when).size(10.5).color(t.text_faint));
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing = vec2(4.0, 3.0);
+                        for i in pr.clone() {
+                            let w = &words[i];
+                            let in_sel = sa.is_some_and(|a| i >= a) && sb.is_some_and(|b| i <= b);
+                            let hit = highlights.get(i).copied().unwrap_or(false);
+                            let mut text = egui::RichText::new(&w.text).size(13.0).color(if Some(i) == current { t.hot_text } else { t.text });
+                            if in_sel {
+                                text = text.background_color(t.row_selected);
+                            } else if hit {
+                                text = text.background_color(t.hover);
+                            }
+                            let resp = ui.add(egui::Label::new(text).sense(Sense::click()));
+                            app.auto.add(&format!("text.transcript.word.{i}"), resp.rect, &w.text);
+                            if resp.clicked() {
+                                let shift = ui.input(|inp| inp.modifiers.shift);
+                                app.ui.transcript_sel = Some(match (shift, sel) {
+                                    (true, Some((a, _))) => (a, i),
+                                    _ => (i, i),
+                                });
+                                let (a, b) = app.ui.transcript_sel.unwrap_or((i, i));
+                                actions.push(("transcript.select".into(), json!({"from": a.min(b), "to": a.max(b)})));
+                            }
+                        }
+                    });
+                });
             });
             ui.add_space(8.0);
         }
