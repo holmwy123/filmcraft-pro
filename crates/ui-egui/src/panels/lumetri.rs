@@ -816,7 +816,15 @@ fn color_wheel(ui: &mut egui::Ui, e: &EffectInstance, mt: Tick, id: &str, lid: &
     p.line_segment([c - vec2(6.0, 0.0), c + vec2(6.0, 0.0)], Stroke::new(1.0, t.text_faint));
     p.line_segment([c - vec2(0.0, 6.0), c + vec2(0.0, 6.0)], Stroke::new(1.0, t.text_faint));
     let puck = c + vec2(v.x as f32, -v.y as f32) * (r_in - 4.0);
-    p.circle_stroke(puck, 5.0, Stroke::new(1.5, Color32::WHITE));
+    if resp.dragged() {
+        // while dragging the ring becomes a filled disc with a crosshair, so the exact spot reads
+        p.circle_filled(puck, 6.0, Color32::from_white_alpha(230));
+        let cross = Stroke::new(1.0, Color32::from_rgb(0x20, 0x20, 0x20));
+        p.line_segment([puck - vec2(4.0, 0.0), puck + vec2(4.0, 0.0)], cross);
+        p.line_segment([puck - vec2(0.0, 4.0), puck + vec2(0.0, 4.0)], cross);
+    } else {
+        p.circle_stroke(puck, 5.0, Stroke::new(1.5, Color32::WHITE));
+    }
     if (resp.dragged() || resp.clicked())
         && let Some(pos) = resp.interact_pointer_pos()
     {
