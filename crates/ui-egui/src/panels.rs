@@ -7,6 +7,7 @@ pub mod clip_dialogs;
 pub mod clip_mismatch;
 pub mod color_dialogs;
 pub mod dialogs;
+pub mod edge_trim_monitor;
 pub mod effect_controls;
 pub mod effects;
 pub mod essential_sound;
@@ -140,6 +141,7 @@ pub fn eta_suffix(job: &serde_json::Value) -> String {
 pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, p: PanelKind, rect: Rect) {
     match p {
         PanelKind::Program if slip_monitor::active(app) => slip_monitor::show(app, ui, rect),
+        PanelKind::Program if edge_trim_monitor::active(app) => edge_trim_monitor::show(app, ui, rect),
         PanelKind::Program if !app.session.state.edit_points.is_empty() => trim_monitor::show(app, ui, rect),
         PanelKind::Program => monitor::show(app, ui, rect, monitor::Which::Program),
         PanelKind::Source => {

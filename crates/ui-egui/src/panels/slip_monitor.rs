@@ -101,7 +101,7 @@ fn layout(area: Rect, aspect: f32) -> [Rect; 4] {
 }
 
 /// White text with a dark outline, readable over any picture. Returns its rect.
-fn overlay_text(p: &Painter, at: Pos2, anchor: Align2, text: &str, font: FontId) -> Rect {
+pub(crate) fn overlay_text(p: &Painter, at: Pos2, anchor: Align2, text: &str, font: FontId) -> Rect {
     let shadow = Color32::from_black_alpha(200);
     for d in [vec2(-1.5, 0.0), vec2(1.5, 0.0), vec2(0.0, -1.5), vec2(0.0, 1.5), vec2(1.5, 1.5)] {
         p.text(at + d, anchor, text, font.clone(), shadow);

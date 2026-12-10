@@ -874,3 +874,34 @@ fn the_trim_cursor_stays_while_a_transition_end_is_dragged() {
     assert_eq!(d.cursor(), CursorIcon::ResizeColumn, "trim cursor while dragging, 40 px on");
     d.release(to);
 }
+
+/// Spec 2.3: while a clip's edge is dragged the Program monitor shows the two-up (the trimmed
+/// clip's new last frame and the next clip's first), with the offset and the new duration under
+/// them; letting go puts the normal monitor back.
+#[test]
+fn dragging_an_edge_shows_the_two_up_with_offset_and_duration() {
+    let mut d = Driver::demo_snap_off();
+    let city = d.v1_clip(CITY);
+    let (x0, x1, y) = d.edges(city);
+    let push = |d: &mut Driver, e: egui::Event| d.harness.input_mut().events.push(e);
+    let button = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+    let from = pos2(x1 - 3.0, y);
+    assert!(!d.has("edgeTrim.outgoing"), "no two-up before the drag");
+    push(&mut d, egui::Event::PointerMoved(from));
+    d.frames(1);
+    push(&mut d, button(from, true));
+    d.frames(1);
+    let by = ((x1 - x0) / 4.0).round();
+    for i in 1..=by as usize {
+        push(&mut d, egui::Event::PointerMoved(pos2(from.x - i as f32, y)));
+        d.frames(1);
+    }
+    for id in ["edgeTrim.outgoing", "edgeTrim.incoming", "edgeTrim.offset", "edgeTrim.duration"] {
+        assert!(d.has(id), "{id} while dragging");
+    }
+    let offset = d.ok("ui.elements", json!({"prefix": "edgeTrim.offset"}));
+    assert!(offset[0]["label"].as_str().unwrap_or("").starts_with('-'), "an inward Out trim reads negative: {offset}");
+    push(&mut d, button(pos2(from.x - by, y), false));
+    d.frames(3);
+    assert!(!d.has("edgeTrim.outgoing"), "the normal monitor is back after the release");
+}

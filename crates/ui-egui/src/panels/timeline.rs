@@ -769,6 +769,7 @@ fn paint_track_edits(
         }
         // selected edit points (trim mode): red brackets for ripple, yellow for roll / regular trim
         super::trim_monitor::paint_edit_points(app, &p, seq, tr, r, layout);
+        super::edge_trim_monitor::paint_brackets(app, &p, tr, r, layout);
         // transitions (one being dragged where the drag puts it; the selected ones outlined). A
         // clip drag also shows where the drop will carry its transitions (those whose clips all
         // move to one track by one offset): a carried one draws where it lands — its own row or
