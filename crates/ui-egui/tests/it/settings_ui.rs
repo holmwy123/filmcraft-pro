@@ -39,9 +39,10 @@ impl Driver {
     }
 }
 
-const CATEGORIES: [&str; 16] = [
+const CATEGORIES: [&str; 17] = [
     "general",
     "appearance",
+    "aiModels",
     "audio",
     "audioHardware",
     "autoSave",
@@ -659,4 +660,16 @@ fn label_color_presets() {
     assert!(folder.join("keep.json").exists(), "the built-in preset can't be deleted, and nothing else goes");
     d.click("settings.cancel");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Spec 17.x: Preferences has an AI Models page listing the local models, each with a Download or
+/// Delete button.
+#[test]
+fn ai_models_page_lists_models_with_download_or_delete() {
+    let mut d = Driver::demo();
+    d.menu("app.settings.aiModels");
+    d.frames(3);
+    let ids = d.ids("settings.aiModels.");
+    assert!(!ids.is_empty(), "no model rows");
+    assert!(ids.iter().all(|i| i.ends_with(".download") || i.ends_with(".delete")), "{ids:?}");
 }

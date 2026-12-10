@@ -42,6 +42,7 @@ pub fn commands() -> Vec<CommandSpec> {
     vec![
         spec("ai.models", "AI Mask Models", "{}", imp::models),
         spec("ai.downloadModel", "Download AI Mask Model", r#"{"model":str?,"wait":bool?}"#, imp::download),
+        spec("ai.deleteModel", "Delete AI Mask Model", r#"{"model":str}"#, imp::delete),
         spec("ai.unload", "Free AI Model Memory", "{}", |_, _| {
             imp::unload();
             Ok(json!({"loaded": false}))
@@ -82,6 +83,9 @@ mod imp {
         Ok(json!({"available": false, "reason": OFF, "models": []}))
     }
     pub fn download(_: &mut Session, _: &Value) -> Result<Value> {
+        Err(crate::EngineError::Other(OFF.into()))
+    }
+    pub fn delete(_: &mut Session, _: &Value) -> Result<Value> {
         Err(crate::EngineError::Other(OFF.into()))
     }
     pub fn select(_: &mut Session, _: &Value) -> Result<Value> {
@@ -179,6 +183,20 @@ mod imp {
                 "installed": dir.as_ref().is_some_and(|d| models::installed(d, m)),
             })).collect::<Vec<_>>(),
         }))
+    }
+
+    /// Remove a downloaded checkpoint (it is downloaded again on the next use). The model in
+    /// memory is freed first, so the file is not held open.
+    pub fn delete(s: &mut Session, p: &Value) -> Result<Value> {
+        let m = model_of(s, p)?;
+        let dir = models_dir()?;
+        let file = models::path(&dir, m);
+        if !file.is_file() {
+            return Ok(json!({"model": m.id, "deleted": false}));
+        }
+        unload();
+        std::fs::remove_file(&file).map_err(|e| EngineError::Other(format!("could not delete {}: {e}", file.display())))?;
+        Ok(json!({"model": m.id, "deleted": true}))
     }
 
     pub fn download(s: &mut Session, p: &Value) -> Result<Value> {

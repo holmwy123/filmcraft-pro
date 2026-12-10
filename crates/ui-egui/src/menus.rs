@@ -179,6 +179,7 @@ pub const UI_COMMANDS: &[UiCommand] = &[
     uic!("app.keyboardShortcuts", "Keyboard Shortcuts…", ["Edit"], Some("Cmd+Alt+K")),
     uic!("app.settings.general", "General…", ["Edit", "Preferences"], Some("Cmd+,")),
     uic!("app.settings.appearance", "Appearance…", ["Edit", "Preferences"], None),
+    uic!("app.settings.aiModels", "AI Models…", ["Edit", "Preferences"], None),
     uic!("app.settings.audio", "Audio…", ["Edit", "Preferences"], None),
     uic!("app.settings.audioHardware", "Audio Hardware…", ["Edit", "Preferences"], None),
     uic!("app.settings.autoSave", "Auto Save…", ["Edit", "Preferences"], None),

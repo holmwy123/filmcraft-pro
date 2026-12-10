@@ -46,6 +46,7 @@ pub mod scopes;
 pub mod script;
 pub mod sequence_settings;
 pub mod settings;
+pub mod settings_models;
 pub mod shortcuts_dialog;
 pub mod slip_monitor;
 pub mod text;

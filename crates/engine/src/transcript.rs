@@ -566,6 +566,19 @@ fn models(_: &mut Session, _: &Value) -> Result<Value> {
     }))
 }
 
+/// Remove a downloaded speech model's folder (it is downloaded again when needed).
+fn delete_model(_: &mut Session, p: &Value) -> Result<Value> {
+    let id = str_p(p, "model").unwrap_or_default();
+    let m = filmcraft_speech::models::find(id).ok_or_else(|| speech_err(SpeechError::UnknownModel(id.into())))?;
+    let dir = models_dir().ok_or_else(|| EngineError::Other("no data directory for speech models".into()))?;
+    let folder = filmcraft_speech::models::model_dir(&dir, m);
+    if !folder.is_dir() {
+        return Ok(json!({"model": m.id, "deleted": false}));
+    }
+    std::fs::remove_dir_all(&folder).map_err(|e| EngineError::Other(format!("could not delete {}: {e}", folder.display())))?;
+    Ok(json!({"model": m.id, "deleted": true}))
+}
+
 /// Download a catalogue model into `<data dir>/models` (feature `speech-download`). Hosts show
 /// the size, source and licence (`transcript.models`) and ask before running this.
 fn download_model(s: &mut Session, p: &Value) -> Result<Value> {
@@ -642,6 +655,7 @@ pub fn commands() -> Vec<CommandSpec> {
             download_model,
             true,
         ),
+        spec("transcript.deleteModel", "Delete Speech Model", &[], r#"{"model":str}"#, always, delete_model, false),
         spec("transcript.select", "Mark Selected Text", &[], r#"{"from":word,"to":word?}"#, has_transcript, select, true),
         spec("transcript.extract", "Extract Selected Text", &[], r#"{"from":word,"to":word?}"#, has_transcript, |s, p| extract_or_lift(s, p, true), true),
         spec("transcript.lift", "Lift Selected Text", &[], r#"{"from":word,"to":word?}"#, has_transcript, |s, p| extract_or_lift(s, p, false), true),

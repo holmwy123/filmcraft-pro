@@ -290,6 +290,16 @@ pub(super) static CATEGORIES: &[Category] = &[
             b("appearance.animations", "Animate zoom, scrolling and menus", true),
         ],
     },
+    // Local models: the object-mask model and the speech models, listed with size, place, download and
+    // delete. Nothing is stored here; the page runs the `ai.*` and `transcript.*` model commands.
+    Category {
+        id: "aiModels",
+        title: "AI Models",
+        rows: &[
+            Row::Note("These models run on this computer. Each is downloaded once, only when you agree, and kept in FilmCraft's data folder."),
+            Row::Custom("aiModels"),
+        ],
+    },
     Category {
         id: "audio",
         title: "Audio",

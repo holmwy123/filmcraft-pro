@@ -130,6 +130,7 @@ fn categories_follow_the_documented_order() {
         [
             "general",
             "appearance",
+            "aiModels",
             "audio",
             "audioHardware",
             "autoSave",
