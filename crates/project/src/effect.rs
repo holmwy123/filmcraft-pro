@@ -497,7 +497,7 @@ fn build_effects() -> Vec<EffectDef> {
             "Gaussian Blur",
             BLUR,
             vec![
-                fs("blurriness", "Blurriness", 0.0, (0.0, 3000.0), (0.0, 100.0), "", 1),
+                fs("blurriness", "Blurriness", 20.0, (0.0, 3000.0), (0.0, 100.0), "", 1),
                 ch("dimensions", "Blur Dimensions", &["Horizontal and Vertical", "Horizontal", "Vertical"], 0),
                 b("repeat_edge", "Repeat Edge Pixels", false),
             ],

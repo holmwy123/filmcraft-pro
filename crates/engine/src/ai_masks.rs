@@ -108,7 +108,9 @@ mod imp {
 mod imp {
     use std::collections::HashMap;
     use std::sync::{Arc, Mutex, MutexGuard};
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
+
+    use web_time::Instant;
 
     use filmcraft_geom::Vec2;
     use filmcraft_project::{AiClick, AiMask, ClipId, Mask, MaskPath, ParamValue};
