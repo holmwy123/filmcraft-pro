@@ -179,20 +179,30 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
             }
         }
         if open_section(ui, app, &e, "Color Wheels & Match", "wheels_on", "wheels", &mut sections) {
+            match_controls(ui, app, &mut lut_actions);
+            ui.add_space(6.0);
             let w = ((ui.available_width() - 24.0) / 3.0).min(120.0);
+            // centred row; the midtones wheel sits higher than its neighbours, labels underneath
+            let row = 3.0 * w + 2.0 * ui.spacing().item_spacing.x;
             ui.horizontal(|ui| {
+                ui.add_space(((ui.available_width() - row) / 2.0).max(0.0));
                 for (id, lid, label) in [
                     ("wheel_shadows", "wheel_shadows_l", tl!("Shadows")),
                     ("wheel_midtones", "wheel_midtones_l", tl!("Midtones")),
                     ("wheel_highlights", "wheel_highlights_l", tl!("Highlights")),
                 ] {
                     ui.vertical(|ui| {
-                        ui.label(egui::RichText::new(label).color(t.text_dim));
+                        if id != "wheel_midtones" {
+                            ui.add_space(14.0);
+                        }
                         color_wheel(ui, &e, mt, id, lid, w, &t, &mut actions, clip, idx);
+                        ui.vertical_centered(|ui| ui.label(egui::RichText::new(label).color(t.text_dim)));
+                        if id == "wheel_midtones" {
+                            ui.add_space(14.0);
+                        }
                     });
                 }
             });
-            match_controls(ui, app, &mut lut_actions);
         }
         if open_section(ui, app, &e, "HSL Secondary", "hsl_on", "hsl", &mut sections) {
             sub(ui, &t, tl!("Key"));
