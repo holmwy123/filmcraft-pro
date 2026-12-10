@@ -80,6 +80,7 @@ fn meta(command: &str) -> Option<(&'static str, &'static str, &'static str)> {
         "sequence.simplify" => (tl!("Simplify Sequence"), "simplify", tl!("Simplify")),
         "sequence.transcribe" => (tl!("Transcribe Sequence"), "transcribe", tl!("Transcribe")),
         "transcript.createCaptions" => (tl!("Create Captions"), "createCaptions", tl!("Create")),
+        "effects.setKeyframe" => (tl!("Keyframe Velocity"), "keyframeVelocity", tl!("OK")),
         "file.saveAsTemplate" => (tl!("Save as Template"), "saveTemplate", tl!("Save")),
         "markers.addFlashCue" => (tl!("Flash Cue Marker"), "flashCue", tl!("OK")),
         "help.systemCompatibilityReport" => (tl!("System Compatibility Report"), "systemReport", tl!("Close")),
@@ -912,6 +913,11 @@ pub fn show(app: &mut FilmcraftApp, ctx: &egui::Context) {
                 combo(ui, &mut elems, "transcribe.track", tl!("Audio analysis:"), &mut p["track"], &tracks);
                 check(ui, &mut elems, pre, p, "diarize", tl!("Recognize when different speakers are talking"));
             }
+            "effects.setKeyframe" => {
+                number(ui, &mut elems, pre, p, "outPct", tl!("Outgoing influence:"), NumberOptions { range: 1.0..=100.0, suffix: " %" });
+                number(ui, &mut elems, pre, p, "inPct", tl!("Incoming influence:"), NumberOptions { range: 1.0..=100.0, suffix: " %" });
+                ui.label(tl!("Speed at the keyframe is 0 for an ease; a higher influence is a sharper ease."));
+            }
             "transcript.createCaptions" => {
                 radios(ui, &mut elems, pre, p, "lines", tl!("Layout:"), &[("1", tl!("Single line")), ("2", tl!("Double line"))]);
                 number(ui, &mut elems, pre, p, "maxChars", tl!("Maximum length in characters:"), NumberOptions { range: 8.0..=120.0, suffix: "" });
@@ -1084,6 +1090,14 @@ fn run(app: &mut FilmcraftApp, d: &ClipDialogDraft) -> Result<Option<String>, St
             }
             if cmd == "sequence.transcribe" && q["language"] == "auto" {
                 q.as_object_mut().map(|m| m.remove("language"));
+            }
+            if cmd == "effects.setKeyframe" {
+                // typed as percentages, stored as shares of the segment
+                for (pct, key) in [("outPct", "outInfluence"), ("inPct", "inInfluence")] {
+                    let v = q[pct].as_f64().unwrap_or(100.0 / 3.0);
+                    q[key] = json!((v / 100.0).clamp(0.01, 1.0));
+                    q.as_object_mut().map(|m| m.remove(pct));
+                }
             }
             if cmd == "transcript.createCaptions" {
                 // the layout radios hold "1" / "2"

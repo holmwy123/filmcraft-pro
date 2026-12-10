@@ -873,3 +873,25 @@ fn alt_wheel_zooms_the_keyframe_area() {
     let back = gap(&mut d);
     assert!((back - before).abs() < 2.0, "zooming out shows the whole clip again: {before} vs {back}");
 }
+
+/// Keyframe Velocity: typed influence percentages reach the keyframe, and a handle may run the whole
+/// way to the next keyframe (100 %), past the middle.
+#[test]
+fn keyframe_velocity_dialog_types_the_influences() {
+    let (mut d, clip) = Driver::demo();
+    let keys = lane_keys(&mut d, &clip, &[("scale", 0.5), ("scale", 1.5)]);
+    d.right_click(&key_id(&d, &keys[0]));
+    d.click("effectControls.keyframeMenu.velocity");
+    d.frames(3);
+    for id in ["keyframeVelocity.outPct", "keyframeVelocity.inPct", "keyframeVelocity.ok"] {
+        assert!(d.has(id), "{id}");
+    }
+    if let Some(dialog) = d.harness.state_mut().ui.extras.dialog.as_mut() {
+        dialog.params["outPct"] = json!(90.0);
+    }
+    d.click("keyframeVelocity.ok");
+    d.frames(2);
+    let first = d.parameter(&clip, "motion", "scale").keyframes[0].clone();
+    assert!(first.out_influence > 0.5, "past the middle: {}", first.out_influence);
+    assert!(first.out_influence <= 1.0);
+}

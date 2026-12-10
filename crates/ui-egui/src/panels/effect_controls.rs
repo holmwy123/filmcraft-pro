@@ -1164,6 +1164,25 @@ fn keyframe_menu(
         actions.push(("effects.deleteKeyframe".into(), params.clone()));
         ui.close();
     }
+    // typed influences, as Premiere's Keyframe Velocity dialog
+    let velocity = crate::menus::checked_entry(ui, tl!("Keyframe Velocity…"), true, None);
+    app.auto.add("effectControls.keyframeMenu.velocity", velocity.rect, "Keyframe Velocity…");
+    if velocity.clicked() {
+        let key = selected_clips(app).into_iter().find(|(c, _, _)| c.0 == target.clip).and_then(|(_, it, _)| {
+            let e = it.effects.get(target.effect)?;
+            let param = match target.mask {
+                Some(m) => e.masks.get(m).and_then(|m| m.param(&target.param)),
+                None => e.params.get(&target.param),
+            }?;
+            param.keyframes.iter().find(|k| k.time == target.time).cloned()
+        });
+        let (o, i): (f64, f64) = key.map_or((1.0 / 3.0, 1.0 / 3.0), |k| (k.out_influence, k.in_influence));
+        let mut p = params.clone();
+        p["outPct"] = json!((o * 1000.0).round() / 10.0);
+        p["inPct"] = json!((i * 1000.0).round() / 10.0);
+        app.ui.extras.dialog = Some(crate::state::ClipDialogDraft { command: "effects.setKeyframe".into(), params: p, info: json!({}), error: String::new() });
+        ui.close();
+    }
     for group in [
         &[
             (tl!("Linear"), "linear", Interpolation::Linear),
@@ -1945,8 +1964,8 @@ fn draw_graph_keyframes(
                 let infl = if side > 0.0 { k.out_influence } else { k.in_influence } as f32;
                 let hid = id.with(if side > 0.0 { "out" } else { "in" });
                 let hdx: f32 = ui.data(|d| d.get_temp(hid)).unwrap_or(0.0);
-                // a leg stops at the halfway point to its neighbour and sticks there until the pointer
-                // is back inside the range
+                // a leg stops at the neighbouring keyframe (100 % influence) and sticks there until the
+                // pointer is back inside the range
                 let hx = c.x + side * (infl * seg + hdx * side).clamp(seg * 0.01, seg * filmcraft_project::keyframe::MAX_INFLUENCE as f32);
                 // FilmCraft Pro: as in Premiere the ease handles sit on the velocity graph's centre
                 // axis and move only sideways, so they never change the keyframe's value.
@@ -1959,6 +1978,15 @@ fn draw_graph_keyframes(
                 if hr.dragged_by(egui::PointerButton::Primary) && !cancelled {
                     let nx = graph_drag_offset(ui, &hr, vec2(hdx, 0.0)).x;
                     ui.data_mut(|d| d.insert_temp(hid, nx));
+                    // the influence and the speed at the key (an ease leg is flat: 0) while dragging
+                    let shown = ((infl * seg + nx * side) / seg.max(1.0)).clamp(0.01, filmcraft_project::keyframe::MAX_INFLUENCE as f32);
+                    p.text(
+                        hp + vec2(8.0 * side, -12.0),
+                        if side > 0.0 { Align2::LEFT_BOTTOM } else { Align2::RIGHT_BOTTOM },
+                        tlf!("Influence: {n}%  Speed: {s}", n = format!("{:.1}", shown * 100.0), s = "0"),
+                        Tokens::ui(10.5),
+                        t.hot_text,
+                    );
                 }
                 if cancelled {
                     ui.data_mut(|d| d.remove::<f32>(hid));
@@ -2466,9 +2494,9 @@ mod graph_drag_tests {
         assert_eq!(d.param().keyframes[0].value, before.keyframes[0].value);
     }
 
-    /// A leg stops at the halfway point to its neighbour however far the pointer goes.
+    /// A leg stops at its neighbouring keyframe however far the pointer goes.
     #[test]
-    fn dragging_a_leg_far_stops_at_half_the_way() {
+    fn dragging_a_leg_far_stops_at_the_neighbour() {
         let mut d = Driver::new();
         let [_, handle] = d.frame(vec![]);
         d.frame(vec![egui::Event::PointerMoved(handle), button(handle, true)]);
@@ -2476,7 +2504,7 @@ mod graph_drag_tests {
         d.frame(vec![button(handle + vec2(2000.0, 0.0), false)]);
         d.frame(vec![]);
         let infl = d.param().keyframes[0].out_influence;
-        assert!(infl <= filmcraft_project::keyframe::MAX_INFLUENCE + 1e-9, "held at half: {infl}");
+        assert!(infl <= filmcraft_project::keyframe::MAX_INFLUENCE + 1e-9, "held at the whole segment: {infl}");
     }
 
     /// FilmCraft Pro: a Linear keyframe has legs too, and dragging one makes it that ease.

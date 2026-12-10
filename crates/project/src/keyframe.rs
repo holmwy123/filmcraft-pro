@@ -154,9 +154,11 @@ pub struct Keyframe {
     pub in_influence: f64,
 }
 
-/// The longest a keyframe's temporal leg may be, as a share of the distance to its neighbour: half,
-/// so the outgoing leg of one key and the incoming leg of the next can at most meet in the middle.
-pub const MAX_INFLUENCE: f64 = 0.5;
+/// The longest a keyframe's temporal leg may be, as a share of the distance to its neighbour: all of
+/// it. The outgoing leg of one key and the incoming leg of the next may pass each other: while both
+/// stay inside the segment the curve is still monotonic in time, so it never folds back. A higher
+/// influence is a sharper ease.
+pub const MAX_INFLUENCE: f64 = 1.0;
 
 fn default_influence() -> f64 {
     1.0 / 3.0
@@ -433,10 +435,10 @@ mod tests {
         assert_eq!(p.keyframes[2].interp, Interpolation::Hold);
     }
 
-    /// A leg longer than half the way to its neighbour is held at half, so the two legs of a
-    /// segment never cross and the curve never folds back.
+    /// Legs reach the whole segment and may pass each other, yet the value never goes backwards;
+    /// a longer leg makes a sharper ease.
     #[test]
-    fn a_leg_is_held_at_the_halfway_point() {
+    fn legs_may_pass_each_other_without_the_curve_folding_back() {
         let make = |influence: f64| {
             let mut p = Param::new(ParamValue::Float(0.0));
             p.toggle_animation(Tick(0));
@@ -448,14 +450,17 @@ mod tests {
             }
             p
         };
-        let (long, half) = (make(1.0), make(MAX_INFLUENCE));
+        let (sharp, soft) = (make(1.0), make(1.0 / 3.0));
         let mut last = -1.0;
         for i in 0..=100 {
-            let v = long.f64_at(Tick(i * 10));
+            let v = sharp.f64_at(Tick(i * 10));
             assert!(v >= last - 1e-9, "no fold-back at {i}");
-            assert!((v - half.f64_at(Tick(i * 10))).abs() < 1e-9, "a longer leg changes nothing at {i}");
             last = v;
         }
+        // near the start a sharper ease has moved less, and in the middle it moves faster
+        assert!(sharp.f64_at(Tick(150)) < soft.f64_at(Tick(150)));
+        let step = |p: &Param| p.f64_at(Tick(520)) - p.f64_at(Tick(480));
+        assert!(step(&sharp) > step(&soft));
     }
 
     #[test]
