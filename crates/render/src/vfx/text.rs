@@ -102,10 +102,19 @@ pub(crate) fn burnin_text(e: &EffectInstance, cx: &FxCtx) -> String {
             let fps = cx.env.map_or(30.0, |env| env.frame_rate());
             format!("{}", (cx.seconds * fps).round() as i64)
         }
-        _ => cx.env.map(|env| env.sequence_name()).unwrap_or_default(),
+        5 => cx.env.map(|env| env.sequence_name()).unwrap_or_default(),
+        _ => elapsed_text(cx.seconds),
     };
     let prefix = tv(e, "prefix");
     if prefix.is_empty() { body } else { format!("{prefix} {body}") }
+}
+
+/// The stopwatch source: time since the clip began as `mm:ss.cc` (hundredths), with hours when there
+/// are some, so the burn-in counts up like a stopwatch.
+pub(crate) fn elapsed_text(seconds: f64) -> String {
+    let cs = (seconds.max(0.0) * 100.0).floor() as u64;
+    let (h, m, s, c) = (cs / 360_000, cs / 6000 % 60, cs / 100 % 60, cs % 100);
+    if h > 0 { format!("{h}:{m:02}:{s:02}.{c:02}") } else { format!("{m:02}:{s:02}.{c:02}") }
 }
 
 /// Metadata & Timecode Burn-in: sequence / media timecode, names or frame count in a box.
@@ -123,6 +132,22 @@ pub fn metadata_burnin(img: &mut Image, e: &EffectInstance, cx: &FxCtx) {
         5 => (Vec2::new(w - margin, margin), 2),
         _ => (pv(e, "position", cx, img), 1),
     };
-    let family = if matches!(chv(e, "source"), 0 | 1 | 4) { "JetBrains Mono" } else { "Inter" };
+    let family = if matches!(chv(e, "source"), 0 | 1 | 4 | 6) { "JetBrains Mono" } else { "Inter" };
     draw_text(img, &text, TextLook { family, pos, px: size, align, color: cv(e, "color", cx), box_alpha: fv(e, "opacity", cx) / 100.0 });
+}
+
+#[cfg(test)]
+mod elapsed_tests {
+    use super::elapsed_text;
+
+    /// The Elapsed Time source counts up with the clip: each moment reads differently and later, minutes
+    /// roll over at 60 s, and an hour shows as a leading hours field.
+    #[test]
+    fn the_stopwatch_source_counts_up() {
+        let at: Vec<String> = [0.0, 0.5, 1.0, 59.99, 60.0, 61.5].iter().map(|s| elapsed_text(*s)).collect();
+        assert!(at.windows(2).all(|w| w[0] < w[1]), "reads later each time: {at:?}");
+        assert!(elapsed_text(61.5).starts_with("01:"), "a minute in");
+        assert!(elapsed_text(3700.0).starts_with("1:"), "an hour in shows the hour");
+        assert_eq!(elapsed_text(-3.0), elapsed_text(0.0), "never negative");
+    }
 }
