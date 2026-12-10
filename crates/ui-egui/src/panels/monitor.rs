@@ -760,6 +760,20 @@ fn eyedropper(app: &mut FilmcraftApp, ui: &mut egui::Ui, resp: &egui::Response, 
         app.ui.status = tl!("Eyedropper: no picture to sample").to_string();
         return;
     };
+    if armed.param == super::lumetri_auto::WHITE_BALANCE_PICK {
+        // the effect was off for this render, so the pixel is as the camera recorded it
+        match super::lumetri_auto::white_balance(rgb) {
+            Some((temp, tint)) => {
+                for (param, v) in [("temperature", temp), ("tint", tint)] {
+                    if let Err(e) = app.session.execute("effects.setParam", json!({"clip": armed.clip, "effect": armed.effect, "param": param, "value": v})) {
+                        app.ui.status = e.to_string();
+                    }
+                }
+            }
+            None => app.ui.status = tl!("White balance: pick a pixel that is not black").to_string(),
+        }
+        return;
+    }
     let mut params = json!({"clip": armed.clip, "effect": armed.effect, "param": armed.param, "value": eyedropper_value(rgb)});
     if let Some(k) = armed.mask {
         params["mask"] = json!(k);

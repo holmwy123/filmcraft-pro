@@ -659,3 +659,19 @@ fn basic_correction_color_and_light_fold_away() {
     d.frames(3);
     assert!(d.element("lumetri.param.exposure").is_some(), "opens again");
 }
+
+/// Spec 17.2: Basic Correction ▸ Color has a white balance eyedropper that arms the Program
+/// monitor's picker.
+#[test]
+fn basic_correction_has_a_white_balance_eyedropper() {
+    let mut d = Driver::demo();
+    d.ok("ui.set", json!({"workspace": "Color"}));
+    d.frames(3);
+    select_first_clip(&mut d);
+    d.ok("ui.set", json!({"focused": "LumetriColor"}));
+    d.frames(4);
+    assert!(d.element("lumetri.whiteBalancePick").is_some(), "{:?}", d.ids("lumetri."));
+    d.click("lumetri.whiteBalancePick");
+    d.frames(2);
+    assert_eq!(d.app().ui.eyedropper.as_ref().map(|e| e.param.as_str()), Some("@whiteBalance"));
+}

@@ -70,6 +70,23 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
             lut_combo(ui, app, &e, "input_lut", tl!("Input LUT"), true, &mut lut_actions);
             auto_controls(ui, app, (&e, mt, clip, idx), &mut actions, &mut auto_rows);
             if fold(ui, app, &t, tl!("Color"), "color") {
+                ui.horizontal(|ui| {
+                    let target = crate::state::Eyedropper { clip: clip.0, effect: idx, param: super::lumetri_auto::WHITE_BALANCE_PICK.into(), mask: None };
+                    let armed = app.ui.eyedropper.as_ref() == Some(&target);
+                    let r = crate::icons::button(
+                        ui,
+                        crate::icons::Icon::Eyedropper,
+                        18.0,
+                        armed,
+                        &t,
+                        tl!("White Balance Selector (click a neutral grey or white in the Program monitor)"),
+                    );
+                    app.auto.add_response("lumetri.whiteBalancePick", &r, "White Balance Selector");
+                    if r.clicked() {
+                        app.ui.eyedropper = if armed { None } else { Some(target) };
+                    }
+                    ui.label(egui::RichText::new(tl!("White Balance")).color(t.text_dim));
+                });
                 for (id, label, grad) in [
                     ("temperature", tl!("Temperature"), Some(Gradient::Temp)),
                     ("tint", tl!("Tint"), Some(Gradient::Tint)),

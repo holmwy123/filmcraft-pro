@@ -21,6 +21,30 @@ pub const BASIC: [(&str, f64); 9] = [
     ("blacks", 0.0),
 ];
 
+/// The eyedropper target that means "white balance" rather than a colour parameter.
+pub const WHITE_BALANCE_PICK: &str = "@whiteBalance";
+
+/// Temperature and Tint (-100..100) that turn the picked sRGB pixel neutral grey, from the gains
+/// the Basic Correction render applies (red 1+.35t, green 1-.3s, blue 1-.35t, in linear light).
+/// `None` for a black pixel, which says nothing about the light.
+pub fn white_balance(rgb: [u8; 3]) -> Option<(f64, f64)> {
+    let lin = |v: u8| {
+        let c = f64::from(v) / 255.0;
+        if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+    };
+    let (r, g, b) = (lin(rgb[0]), lin(rgb[1]), lin(rgb[2]));
+    if r.min(g).min(b) < 1e-4 {
+        return None;
+    }
+    // gains that equalise the channels are proportional to 1/channel
+    let (k0, k1, k2) = (1.0 / r, 1.0 / g, 1.0 / b);
+    let ratio = k0 / k2;
+    let temp = ((ratio - 1.0) / (0.35 * (ratio + 1.0))).clamp(-1.0, 1.0);
+    // red and blue gains average 1, so the common scale is 2 / (k0 + k2) and green follows it
+    let tint = ((1.0 - k1 * 2.0 / (k0 + k2)) / 0.3).clamp(-1.0, 1.0);
+    Some((temp * 100.0, tint * 100.0))
+}
+
 /// What Auto was last run with on a clip: the values before it, the result, and the blend between.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct AutoState {
@@ -132,5 +156,25 @@ mod tests {
         assert_eq!(a.blended()[0].1, 2.0);
         a.amount = 100.0;
         assert_eq!(a.blended()[0].1, 3.0);
+    }
+
+    /// Applying the suggested gains to the picked pixel leaves its three channels level, and a
+    /// warm cast is cooled (negative temperature) while a cool one is warmed.
+    #[test]
+    fn white_balance_levels_the_picked_pixel() {
+        let lin = |v: u8| {
+            let c = f64::from(v) / 255.0;
+            if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+        };
+        for px in [[180u8, 170, 160], [150, 160, 180], [100, 110, 100]] {
+            let (t, s) = white_balance(px).unwrap();
+            let (t, s) = (t / 100.0, s / 100.0);
+            let out = [lin(px[0]) * (1.0 + 0.35 * t), lin(px[1]) * (1.0 - 0.3 * s), lin(px[2]) * (1.0 - 0.35 * t)];
+            let (lo, hi) = (out.iter().cloned().fold(f64::MAX, f64::min), out.iter().cloned().fold(f64::MIN, f64::max));
+            assert!((hi - lo) / hi < 0.02, "{px:?} -> {out:?}");
+        }
+        assert!(white_balance([180, 170, 160]).unwrap().0 < 0.0, "warm pixel is cooled");
+        assert!(white_balance([150, 160, 180]).unwrap().0 > 0.0, "cool pixel is warmed");
+        assert!(white_balance([0, 0, 0]).is_none());
     }
 }
