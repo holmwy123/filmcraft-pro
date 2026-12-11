@@ -1117,6 +1117,7 @@ pub(super) fn extend_core(v: &mut [EffectDef]) {
             ]),
             "timer" => e.params.extend([
                 ch("mode", "Mode", &["Count Up", "Count Down", "Frames"], 0),
+                b("running", "Running", true),
                 fs("start", "Start Value (seconds)", 0.0, (0.0, 360_000.0), (0.0, 3600.0), "", 2),
                 fs("end", "End Value (seconds)", 0.0, (0.0, 360_000.0), (0.0, 3600.0), "", 2),
                 fs("speed", "Speed", 1.0, (0.01, 100.0), (0.1, 10.0), "x", 2),

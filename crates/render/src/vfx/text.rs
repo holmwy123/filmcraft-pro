@@ -132,6 +132,20 @@ pub(crate) struct TimerSpec {
     pub fps: f64,
 }
 
+/// Seconds of `from..to` (ticks) during which the timer runs: its switch holds each keyframe's value
+/// until the next one, and before the first keyframe has that first value.
+pub(crate) fn running_seconds(switch: &[(i64, bool)], fixed: bool, from: i64, to: i64) -> f64 {
+    if to <= from {
+        return 0.0;
+    }
+    let state_at = |t: i64| switch.iter().rev().find(|(k, _)| *k <= t).or(switch.first()).map_or(fixed, |(_, on)| *on);
+    let mut cuts: Vec<i64> = switch.iter().map(|(k, _)| *k).filter(|k| *k > from && *k < to).collect();
+    cuts.insert(0, from);
+    cuts.push(to);
+    let on: i64 = cuts.windows(2).filter(|w| state_at(w[0])).map(|w| w[1] - w[0]).sum();
+    on as f64 / filmcraft_time::TICKS_PER_SECOND as f64
+}
+
 /// The timer's value in seconds after `seconds` of the clip: counting up from `start` (holding at
 /// `end` when that is later), or down from `start` (holding at `end`, never below zero).
 pub(crate) fn timer_value(t: &TimerSpec, seconds: f64) -> f64 {
@@ -207,7 +221,13 @@ pub fn timer(img: &mut Image, e: &EffectInstance, cx: &FxCtx) {
         hide_hours: bv(e, "hide_hours"),
         fps: cx.env.map_or(30.0, |env| env.frame_rate()),
     };
-    let value = timer_value(&spec, cx.seconds);
+    // time counts only while the Running switch is on, so keyframing it pauses and resumes the timer
+    let switch: Vec<(i64, bool)> =
+        e.param("running").map_or_else(Vec::new, |p| p.keyframes.iter().filter_map(|k| Some((k.time.0, k.value.as_bool()?))).collect());
+    let fixed = bv(e, "running");
+    let to = cx.t.0;
+    let from = to - (cx.seconds * filmcraft_time::TICKS_PER_SECOND as f64).round() as i64;
+    let value = timer_value(&spec, running_seconds(&switch, fixed, from, to));
     let body = timer_text(&spec, value);
     let text = format!("{}{body}{}", tv(e, "prefix"), tv(e, "suffix"));
     let warn = f64::from(fv(e, "warn_below", cx));
@@ -220,7 +240,20 @@ pub fn timer(img: &mut Image, e: &EffectInstance, cx: &FxCtx) {
 
 #[cfg(test)]
 mod timer_tests {
-    use super::{TimerSpec, timer_text, timer_value};
+    use super::{TimerSpec, running_seconds, timer_text, timer_value};
+
+    /// Switching Running off holds the time and switching it on again carries on from there, so the
+    /// total is shorter than the clip by the paused stretch.
+    #[test]
+    fn a_keyframed_running_switch_pauses_and_resumes() {
+        let s = filmcraft_time::TICKS_PER_SECOND;
+        let switch = [(0, true), (2 * s, false), (5 * s, true)];
+        assert!((running_seconds(&switch, true, 0, 2 * s) - 2.0).abs() < 1e-9);
+        assert!((running_seconds(&switch, true, 0, 4 * s) - 2.0).abs() < 1e-9, "held while paused");
+        assert!((running_seconds(&switch, true, 0, 7 * s) - 4.0).abs() < 1e-9, "carries on after");
+        assert!((running_seconds(&[], false, 0, 3 * s)).abs() < 1e-9, "an unkeyframed switch off never runs");
+        assert!((running_seconds(&[], true, 0, 3 * s) - 3.0).abs() < 1e-9);
+    }
 
     fn spec(mode: u32, format: u32) -> TimerSpec {
         TimerSpec { mode, start: 0.0, end: 0.0, speed: 1.0, format, pattern: String::new(), leading_zeros: true, hide_hours: true, fps: 25.0 }
