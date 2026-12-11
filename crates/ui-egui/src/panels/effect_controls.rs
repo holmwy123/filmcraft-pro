@@ -158,6 +158,118 @@ pub(crate) fn influence_after_drag(influence: f32, seg: f32, moved_towards_neigh
     ((influence * half + moved_towards_neighbour) / half).clamp(0.01, filmcraft_project::keyframe::MAX_INFLUENCE as f32)
 }
 
+/// How many pixels a value-graph tangent rises over `dx_px` for a leg speed in units per second.
+pub(crate) fn tangent_rise_px(speed: f64, dx_px: f32, px_per_sec: f32, val_per_px: f64) -> f32 {
+    if px_per_sec <= 0.0 || val_per_px <= 0.0 {
+        return 0.0;
+    }
+    (speed.max(0.0) * f64::from(dx_px / px_per_sec) / val_per_px) as f32
+}
+
+/// The leg speed (units per second, from 0 upward) a value-graph tangent rising `rise_px` over
+/// `dx_px` stands for: the inverse of [`tangent_rise_px`].
+pub(crate) fn tangent_speed(rise_px: f32, dx_px: f32, px_per_sec: f32, val_per_px: f64) -> f64 {
+    if dx_px <= 0.0 || px_per_sec <= 0.0 {
+        return 0.0;
+    }
+    (f64::from(rise_px.max(0.0)) * val_per_px / f64::from(dx_px / px_per_sec)).max(0.0)
+}
+
+/// One ease leg drawn as a tangent on the value curve.
+struct ValueLeg {
+    /// The keyframe on the value graph.
+    c: Pos2,
+    /// The height of the neighbouring keyframe's value: the tangent rises towards it.
+    toward_y: Option<f32>,
+    seg: f32,
+    infl: f32,
+    side: f32,
+    speed0: f64,
+    /// Shared with the leg's handle on the speed graph, so either shows the other's drag.
+    hid: egui::Id,
+    px_per_sec: f32,
+    val_per_px: f64,
+    area: Rect,
+    auto_id: String,
+}
+
+/// Draws a leg's tangent on the value graph; its length is the influence and its slope the speed.
+/// Dragging it sets both, as one change when the drag ends.
+fn value_tangent(
+    app: &mut FilmcraftApp,
+    ui: &egui::Ui,
+    p: &egui::Painter,
+    leg: &ValueLeg,
+    k: &filmcraft_project::Keyframe,
+    target: &Value,
+    actions: &mut Vec<(String, Value)>,
+) {
+    if let Some((ni, sp)) = value_tangent_drag(app, ui, p, leg) {
+        let (ikey, skey) = if leg.side > 0.0 { ("outInfluence", "outSpeed") } else { ("inInfluence", "inSpeed") };
+        let mut change = target.clone();
+        change[ikey] = json!(ni);
+        change[skey] = json!(sp);
+        actions.push(("effects.setKeyframe".into(), change));
+        push_leg_interpolation(actions, k, leg.side > 0.0, target);
+    }
+}
+
+fn value_tangent_drag(app: &mut FilmcraftApp, ui: &egui::Ui, p: &egui::Painter, leg: &ValueLeg) -> Option<(f64, f64)> {
+    let t = app.tokens;
+    let toward = leg.toward_y?;
+    let dir = (toward - leg.c.y).signum() * f32::from(u8::from((toward - leg.c.y).abs() > 0.5));
+    let hdx: f32 = ui.data(|d| d.get_temp(leg.hid)).unwrap_or(0.0);
+    let hds: f64 = ui.data(|d| d.get_temp(leg.hid.with("ds"))).unwrap_or(0.0);
+    let shown = influence_after_drag(leg.infl, leg.seg, hdx * leg.side);
+    let tip_x = handle_tip_x(leg.c.x, leg.seg, shown, leg.side);
+    let speed = (leg.speed0 + hds).max(0.0);
+    let rise = tangent_rise_px(speed, (tip_x - leg.c.x).abs(), leg.px_per_sec, leg.val_per_px);
+    let tip = pos2(tip_x, (leg.c.y + dir * rise).clamp(leg.area.min.y, leg.area.max.y));
+    p.line_segment([leg.c, tip], Stroke::new(1.0, t.accent.gamma_multiply(0.8)));
+    p.circle_stroke(tip, 3.0, Stroke::new(1.0, t.accent));
+    let rect = Rect::from_center_size(tip, vec2(10.0, 10.0));
+    app.auto.add(&leg.auto_id, rect, "keyframe tangent");
+    if (tip_x - leg.c.x).abs() < 6.0 {
+        // too close to the keyframe to grab without taking its drag; the speed graph's handle still works
+        return None;
+    }
+    let hr = ui.interact(rect, leg.hid.with("vt-h"), Sense::drag());
+    let vt = leg.hid.with("vt");
+    let clear = |ui: &egui::Ui| {
+        ui.data_mut(|d| {
+            d.remove::<f32>(leg.hid);
+            d.remove::<f64>(leg.hid.with("ds"));
+            d.remove::<egui::Vec2>(vt);
+        });
+    };
+    if graph_drag_cancelled(ui, &hr) {
+        clear(ui);
+        return None;
+    }
+    if hr.dragged_by(egui::PointerButton::Primary) {
+        let moved = graph_drag_offset(ui, &hr, ui.data(|d| d.get_temp(vt)).unwrap_or_default());
+        // where the tip was at the press
+        let tip0_x = handle_tip_x(leg.c.x, leg.seg, leg.infl, leg.side);
+        let rise0 = tangent_rise_px(leg.speed0, (tip0_x - leg.c.x).abs(), leg.px_per_sec, leg.val_per_px);
+        let at = pos2(tip0_x, leg.c.y + dir * rise0) + moved;
+        let nshown = influence_after_drag(leg.infl, leg.seg, (at.x - tip0_x) * leg.side);
+        let ndx = (handle_tip_x(leg.c.x, leg.seg, nshown, leg.side) - leg.c.x).abs();
+        let nspeed = if dir == 0.0 { leg.speed0 } else { tangent_speed((at.y - leg.c.y) * dir, ndx, leg.px_per_sec, leg.val_per_px) };
+        ui.data_mut(|d| {
+            d.insert_temp(vt, moved);
+            d.insert_temp(leg.hid, at.x - tip0_x);
+            d.insert_temp(leg.hid.with("ds"), nspeed - leg.speed0);
+        });
+        hr.clone().show_tooltip_text(tlf!("Influence: {n}%  Speed: {s} / second", n = format!("{:.1}", nshown * 100.0), s = format!("{nspeed:.2}")));
+        return None;
+    }
+    if hr.drag_stopped_by(egui::PointerButton::Primary) {
+        clear(ui);
+        return Some((f64::from(shown), speed));
+    }
+    None
+}
+
 // A captured dock press may swallow Escape without ending egui's drag.
 fn graph_drag_cancelled(ui: &egui::Ui, response: &egui::Response) -> bool {
     let id = response.id.with("graph-drag-cancelled");
@@ -2059,6 +2171,23 @@ fn draw_graph_keyframes(
                     actions.push(("effects.setKeyframe".into(), with_mask(change)));
                     push_leg_interpolation(actions, k, side > 0.0, &with_mask(json!({"clip": clip.0, "effect": idx, "param": pd.id, "mediaTime": k.time.0})));
                 }
+                // the same leg as a tangent on the value curve, for a one-number parameter
+                let secs = ((nb.time - k.time).0.unsigned_abs() as f64 / filmcraft_time::TICKS_PER_SECOND as f64).max(1e-9) as f32;
+                let leg = ValueLeg {
+                    c,
+                    toward_y: graph_components(&nb.value).first().filter(|v| comps.len() == 1 && v.is_finite()).map(|v| y_of(*v)),
+                    seg,
+                    infl,
+                    side,
+                    speed0,
+                    hid,
+                    px_per_sec: seg / secs,
+                    val_per_px: (hi - lo) / f64::from(area.height().max(1.0)),
+                    area,
+                    auto_id: format!("effectControls.{}.graph.keyframe.{}.{}Tangent", pd.id, k.time.0, if side > 0.0 { "out" } else { "in" }),
+                };
+                let target = with_mask(json!({"clip": clip.0, "effect": idx, "param": pd.id, "mediaTime": k.time.0}));
+                value_tangent(app, ui, p, &leg, k, &target, actions);
             }
             let marker = Rect::from_center_size(c, vec2(7.0, 7.0));
             p.rect_filled(marker, 0.0, if resp.dragged_by(egui::PointerButton::Primary) { t.hot_text } else { t.accent });
@@ -2592,6 +2721,41 @@ mod graph_drag_tests {
         d.frame(vec![button(down, false)]);
         d.frame(vec![]);
         assert!(d.param().keyframes[0].out_speed >= 0.0);
+    }
+
+    /// A value-graph tangent's slope stands for the leg speed: converting there and back gives the
+    /// same speed, and a steeper tangent is a faster leg.
+    #[test]
+    fn a_value_tangent_slope_is_the_leg_speed() {
+        let (dx, pps, vpp) = (40.0, 120.0, 0.5);
+        let rise = tangent_rise_px(30.0, dx, pps, vpp);
+        assert!((tangent_speed(rise, dx, pps, vpp) - 30.0).abs() < 1e-3);
+        assert!(tangent_speed(rise * 2.0, dx, pps, vpp) > tangent_speed(rise, dx, pps, vpp));
+        assert_eq!(tangent_speed(-5.0, dx, pps, vpp), 0.0, "a tangent turned away is a stopped leg");
+    }
+
+    /// Dragging the outgoing tangent on the value curve towards the next keyframe's value speeds
+    /// up the leg, in one undo step.
+    #[test]
+    fn dragging_a_value_tangent_sets_the_leg_speed() {
+        let mut d = Driver::new();
+        d.frame(vec![]);
+        let before = d.param();
+        let undo = d.undo_len();
+        let (k0, k1) = (&before.keyframes[0], &before.keyframes[1]);
+        let id = format!("effectControls.scale.graph.keyframe.{}.outTangent", k0.time.0);
+        let [x, y, w, h] = d.app.auto.find(&id).expect("the tangent is drawn").rect;
+        let tip = pos2(x + w / 2.0, y + h / 2.0);
+        let up = k1.value.as_f64().unwrap() > k0.value.as_f64().unwrap();
+        let to = tip + vec2(0.0, if up { -30.0 } else { 30.0 });
+        d.frame(vec![egui::Event::PointerMoved(tip), button(tip, true)]);
+        d.frame(vec![egui::Event::PointerMoved(to)]);
+        d.frame(vec![button(to, false)]);
+        d.frame(vec![]);
+        let after = d.param();
+        assert!(after.keyframes[0].out_speed > before.keyframes[0].out_speed, "{}", after.keyframes[0].out_speed);
+        assert_eq!(after.keyframes[0].value, k0.value, "the value stays");
+        assert_eq!(d.undo_len(), undo + 1);
     }
 
     /// A leg stops at its neighbouring keyframe however far the pointer goes.
