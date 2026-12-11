@@ -1813,7 +1813,7 @@ pub(crate) fn graph_rows(
         })
         .collect();
     // the legs' speeds count too, so a tall handle fits (as they were before a drag in progress)
-    let speeds: Vec<f64> = if curves == 1 { param_now.keyframes.iter().flat_map(|k| [k.out_speed, k.in_speed]).collect() } else { Vec::new() };
+    let speeds: Vec<f64> = param_now.keyframes.iter().flat_map(|k| [k.out_speed, k.in_speed]).collect();
     let vmax = vel.iter().filter(|v| v.is_finite()).chain(speeds.iter()).fold(1e-6f64, |a, v| a.max(v.abs())) * 1.15;
     let varea = Rect::from_min_max(pos2(lane.min.x, velr.min.y + 2.0), pos2(lane.max.x, velr.max.y - 4.0));
     p.rect_filled(varea, 0.0, t.keyframe_plot_bg);
@@ -2015,7 +2015,8 @@ fn draw_graph_keyframes(
                 let hx = handle_tip_x(c.x, seg, shown, side);
                 // the handle's height is the speed (units per second) on the velocity graph; only a
                 // one-number parameter has one
-                let scalar = comps.len() == 1;
+                // a point's legs sit on its first curve and their speed is along its path
+                let scalar = ci == 0;
                 let speed_now = if scalar { (speed0 + hds).max(0.0) } else { 0.0 };
                 let kp = pos2(c.x, varea.center().y);
                 let hp = pos2(hx, (varea.center().y - (speed_now / vmax) as f32 * varea.height() / 2.0).max(varea.min.y));

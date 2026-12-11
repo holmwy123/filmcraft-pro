@@ -293,7 +293,9 @@ impl Param {
         let ca = a.value.components();
         let cb = b.value.components();
         let secs = span / filmcraft_time::TICKS_PER_SECOND as f64;
-        let e = ease(a, b, u, if ca.len() == 1 && cb.len() == 1 { Some((cb[0] - ca[0], secs)) } else { None });
+        // the speed legs act along the path: a one-number change, or the distance a point travels
+        let travel = (ca.len() == cb.len() && !ca.is_empty()).then(|| ca.iter().zip(&cb).map(|(x, y)| (y - x) * (y - x)).sum::<f64>().sqrt());
+        let e = ease(a, b, u, travel.map(|d| (d, secs)));
         if ca.len() != cb.len() {
             // e.g. mask paths with different vertex counts: hold
             return a.value.clone();
@@ -522,6 +524,28 @@ mod tests {
         let dt = Tick::from_seconds_f64(0.001);
         let slope = (tilted.f64_at(dt) - tilted.f64_at(Tick(0))) / 0.001;
         assert!((slope - 60.0).abs() < 6.0, "{slope}");
+    }
+
+    /// A point's speed legs work along its path: a Position that leaves at 100 pixels a second
+    /// covers about that distance in the first moment, whichever way it travels.
+    #[test]
+    fn a_position_leg_speed_is_along_its_path() {
+        let mut p = Param::new(ParamValue::Vec2(Vec2::new(0.0, 0.0)));
+        p.toggle_animation(Tick(0));
+        p.set_at(Tick::from_seconds_f64(2.0), ParamValue::Vec2(Vec2::new(300.0, 400.0)));
+        for k in &mut p.keyframes {
+            k.interp = Interpolation::Bezier;
+            k.out_influence = 1.0 / 3.0;
+            k.in_influence = 1.0 / 3.0;
+        }
+        let flat = p.vec2_at(Tick::from_seconds_f64(0.1));
+        p.keyframes[0].out_speed = 100.0;
+        let dt = Tick::from_seconds_f64(0.001);
+        let (a, b) = (p.vec2_at(Tick(0)), p.vec2_at(dt));
+        let along = ((b.x - a.x).powi(2) + (b.y - a.y).powi(2)).sqrt() / 0.001;
+        assert!((along - 100.0).abs() < 10.0, "{along}");
+        let tilted = p.vec2_at(Tick::from_seconds_f64(0.1));
+        assert!(tilted.x > flat.x && tilted.y > flat.y, "both coordinates follow one ease");
     }
 
     #[test]
