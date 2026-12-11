@@ -15,6 +15,8 @@ const IMMERSIVE: &[&str] = &["Video Effects", "Immersive Video"];
 pub(super) const LIGHTS: &[&str] = &["Video Effects", "Lights & Glows"];
 const TIME: &[&str] = &["Video Effects", "Time"];
 pub(super) const UTILITY: &[&str] = &["Video Effects", "Utility"];
+/// Effects FilmCraft adds that the reference has no counterpart for.
+pub(super) const OWN: &[&str] = &["Video Effects", "FilmCraft"];
 /// Hidden-in-Premiere effects that old projects still render (kept so they round-trip and render).
 pub(super) const OBSOLETE: &[&str] = &["Video Effects", "Obsolete"];
 /// The Effects panel's Legacy bin.
@@ -1113,6 +1115,26 @@ pub(super) fn extend_core(v: &mut [EffectDef]) {
                 col("color", "Color", [1.0, 1.0, 1.0, 1.0]),
                 pct("bg_opacity", "Background Opacity", 0.0),
             ]),
+            "timer" => e.params.extend([
+                ch("mode", "Mode", &["Count Up", "Count Down", "Frames"], 0),
+                fs("start", "Start Value (seconds)", 0.0, (0.0, 360_000.0), (0.0, 3600.0), "", 2),
+                fs("end", "End Value (seconds)", 0.0, (0.0, 360_000.0), (0.0, 3600.0), "", 2),
+                fs("speed", "Speed", 1.0, (0.01, 100.0), (0.1, 10.0), "x", 2),
+                ch("format", "Format", &["h:mm:ss", "mm:ss", "ss", "mm:ss.cc", "mm:ss:ff", "Custom"], 1),
+                txt("pattern", "Custom Pattern (h hh mm ss cc ff)"),
+                b("leading_zeros", "Leading Zeros", true),
+                b("hide_hours", "Hide Hours When Zero", true),
+                txt("prefix", "Prefix"),
+                txt("suffix", "Suffix"),
+                pt("position", "Position", f64::NAN, f64::NAN),
+                fs("size", "Size", 96.0, (1.0, 1000.0), (4.0, 300.0), "", 0),
+                b("mono", "Fixed-Width Digits", true),
+                ch("alignment", "Alignment", &["Left", "Center", "Right"], 1),
+                col("color", "Color", [1.0, 1.0, 1.0, 1.0]),
+                fs("warn_below", "Warn Below (seconds)", 0.0, (0.0, 360_000.0), (0.0, 60.0), "", 1),
+                col("warn_color", "Warning Color", [1.0, 0.25, 0.2, 1.0]),
+                pct("bg_opacity", "Background Opacity", 0.0),
+            ]),
             _ => {}
         }
     }
@@ -1274,7 +1296,7 @@ mod tests {
         // nothing else sits in the current folders
         for d in effect_defs().iter().filter(|d| d.kind == EffectKind::Video && d.category.first() == Some(&"Video Effects")) {
             let f = d.category[1];
-            if f == "Obsolete" {
+            if f == "Obsolete" || f == "FilmCraft" {
                 continue;
             }
             let listed = CATALOGUE.iter().any(|(cf, names)| *cf == f && names.contains(&d.name));

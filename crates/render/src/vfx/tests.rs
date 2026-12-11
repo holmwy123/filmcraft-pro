@@ -141,6 +141,7 @@ const NEW_IDS: &[&str] = &[
     "lens_flare",
     "track_matte",
     "simple_text",
+    "timer",
     "noise",
     "mosaic",
 ];

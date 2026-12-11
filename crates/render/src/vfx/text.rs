@@ -4,7 +4,7 @@ use filmcraft_project::EffectInstance;
 use filmcraft_text::{Align, ParagraphStyle, TextStyle, layout, render};
 use filmcraft_time::TimeDisplay;
 
-use super::{FxCtx, Image, Vec2, chv, cv, fv, pv, tv};
+use super::{FxCtx, Image, Vec2, bv, chv, cv, fv, pv, tv};
 use crate::graphics::{bounded_raster_size, paint_mask};
 
 /// Where and how [`draw_text`] sets its text: font family, anchor, pixel size, alignment code
@@ -115,6 +115,161 @@ pub(crate) fn elapsed_text(seconds: f64) -> String {
     let cs = (seconds.max(0.0) * 100.0).floor() as u64;
     let (h, m, s, c) = (cs / 360_000, cs / 6000 % 60, cs / 100 % 60, cs % 100);
     if h > 0 { format!("{h}:{m:02}:{s:02}.{c:02}") } else { format!("{m:02}:{s:02}.{c:02}") }
+}
+
+/// What the Timer effect shows, apart from where and how it is drawn.
+pub(crate) struct TimerSpec {
+    /// 0 count up, 1 count down, 2 frames.
+    pub mode: u32,
+    pub start: f64,
+    pub end: f64,
+    pub speed: f64,
+    /// 0 h:mm:ss, 1 mm:ss, 2 ss, 3 mm:ss.cc, 4 mm:ss:ff, 5 custom pattern.
+    pub format: u32,
+    pub pattern: String,
+    pub leading_zeros: bool,
+    pub hide_hours: bool,
+    pub fps: f64,
+}
+
+/// The timer's value in seconds after `seconds` of the clip: counting up from `start` (holding at
+/// `end` when that is later), or down from `start` (holding at `end`, never below zero).
+pub(crate) fn timer_value(t: &TimerSpec, seconds: f64) -> f64 {
+    let run = seconds.max(0.0) * t.speed.max(0.0);
+    match t.mode {
+        1 => (t.start - run).max(t.end.max(0.0)),
+        _ if t.end > t.start => (t.start + run).min(t.end),
+        _ => t.start + run,
+    }
+}
+
+/// The timer's text for a value in seconds.
+pub(crate) fn timer_text(t: &TimerSpec, value: f64) -> String {
+    let fps = if t.fps.is_finite() && t.fps > 0.0 { t.fps } else { 30.0 };
+    let v = if value.is_finite() { value.max(0.0) } else { 0.0 };
+    if t.mode == 2 {
+        return format!("{}", (v * fps + 1e-6).floor() as u64);
+    }
+    let cs = (v * 100.0 + 1e-6).floor() as u64;
+    let secs = cs / 100;
+    let (h, m, s, c) = (secs / 3600, secs / 60 % 60, secs % 60, cs % 100);
+    let ff = ((v - secs as f64) * fps + 1e-6).floor() as u64;
+    let first = |n: u64| if t.leading_zeros { format!("{n:02}") } else { n.to_string() };
+    match t.format {
+        0 if h > 0 || !t.hide_hours => format!("{}:{m:02}:{s:02}", first(h)),
+        0 => format!("{}:{s:02}", first(m)),
+        1 => format!("{}:{s:02}", first(secs / 60)),
+        2 => first(secs),
+        3 => format!("{}:{s:02}.{c:02}", first(secs / 60)),
+        4 => format!("{}:{s:02}:{ff:02}", first(secs / 60)),
+        _ => apply_pattern(&t.pattern, [h, m, s, c, ff]),
+    }
+}
+
+/// A custom pattern: `hh` `h` `mm` `ss` `cc` `ff` become the zero-padded hours (`h`: unpadded), minutes,
+/// seconds, hundredths and frames; any other character is kept.
+fn apply_pattern(pattern: &str, [h, m, s, c, ff]: [u64; 5]) -> String {
+    let mut out = String::new();
+    let mut rest = pattern;
+    while let Some(ch) = rest.chars().next() {
+        let two = |tok: &str| rest.starts_with(tok);
+        let (text, used) = if two("hh") {
+            (format!("{h:02}"), 2)
+        } else if two("mm") {
+            (format!("{m:02}"), 2)
+        } else if two("ss") {
+            (format!("{s:02}"), 2)
+        } else if two("cc") {
+            (format!("{c:02}"), 2)
+        } else if two("ff") {
+            (format!("{ff:02}"), 2)
+        } else if ch == 'h' {
+            (h.to_string(), 1)
+        } else {
+            (ch.to_string(), ch.len_utf8())
+        };
+        out.push_str(&text);
+        rest = &rest[used..];
+    }
+    out
+}
+
+/// Timer: a stopwatch or countdown set as text, with its own number format, speed and colours.
+pub fn timer(img: &mut Image, e: &EffectInstance, cx: &FxCtx) {
+    let spec = TimerSpec {
+        mode: chv(e, "mode"),
+        start: f64::from(fv(e, "start", cx)),
+        end: f64::from(fv(e, "end", cx)),
+        speed: f64::from(fv(e, "speed", cx)),
+        format: chv(e, "format"),
+        pattern: tv(e, "pattern"),
+        leading_zeros: bv(e, "leading_zeros"),
+        hide_hours: bv(e, "hide_hours"),
+        fps: cx.env.map_or(30.0, |env| env.frame_rate()),
+    };
+    let value = timer_value(&spec, cx.seconds);
+    let body = timer_text(&spec, value);
+    let text = format!("{}{body}{}", tv(e, "prefix"), tv(e, "suffix"));
+    let warn = f64::from(fv(e, "warn_below", cx));
+    let color = if warn > 0.0 && spec.mode != 2 && value < warn { cv(e, "warn_color", cx) } else { cv(e, "color", cx) };
+    let family = if bv(e, "mono") { "JetBrains Mono" } else { "Inter" };
+    let pos = pv(e, "position", cx, img);
+    let size = (fv(e, "size", cx) * cx.px_scale).max(2.0);
+    draw_text(img, &text, TextLook { family, pos, px: size, align: chv(e, "alignment"), color, box_alpha: fv(e, "bg_opacity", cx) / 100.0 });
+}
+
+#[cfg(test)]
+mod timer_tests {
+    use super::{TimerSpec, timer_text, timer_value};
+
+    fn spec(mode: u32, format: u32) -> TimerSpec {
+        TimerSpec { mode, start: 0.0, end: 0.0, speed: 1.0, format, pattern: String::new(), leading_zeros: true, hide_hours: true, fps: 25.0 }
+    }
+
+    /// A stopwatch grows with the clip and a countdown shrinks, each faster at a higher speed, and a
+    /// countdown holds at its end value instead of going negative.
+    #[test]
+    fn counting_up_grows_counting_down_shrinks_and_holds() {
+        let up = spec(0, 1);
+        assert!(timer_value(&up, 5.0) > timer_value(&up, 2.0));
+        let mut fast = spec(0, 1);
+        fast.speed = 2.0;
+        assert!(timer_value(&fast, 5.0) > timer_value(&up, 5.0));
+        let mut down = spec(1, 1);
+        down.start = 10.0;
+        assert!(timer_value(&down, 6.0) < timer_value(&down, 2.0));
+        assert!(timer_value(&down, 100.0) >= 0.0 && timer_value(&down, 100.0) == timer_value(&down, 200.0), "holds at the end");
+        down.end = 3.0;
+        assert!(timer_value(&down, 100.0) == 3.0);
+    }
+
+    /// Each format reads the same moment differently; none shows a field the format leaves out.
+    #[test]
+    fn formats_show_the_fields_they_name() {
+        let v = 3725.46; // 1 h 2 min 5 s 46 hundredths
+        let text = |format| timer_text(&spec(0, format), v);
+        assert!(text(0).starts_with("01:") && text(0).matches(':').count() == 2, "h:mm:ss shows the hour");
+        assert!(!text(1).contains('.') && text(1).starts_with("62:"), "mm:ss counts the hour as minutes");
+        assert!(!text(2).contains(':'), "ss is one number");
+        assert!(text(3).ends_with(".46"), "hundredths");
+        assert!(text(4).ends_with(":11"), "frames at 25 fps: {}", text(4));
+        let mut s = spec(0, 0);
+        assert!(timer_text(&s, 65.0).matches(':').count() == 1, "the hour hides while it is zero");
+        s.hide_hours = false;
+        assert!(timer_text(&s, 65.0).matches(':').count() == 2, "and shows when asked");
+        s.leading_zeros = false;
+        assert!(timer_text(&s, 65.0).len() < "00:01:05".len(), "no padding on the first field");
+        assert_eq!(timer_text(&spec(2, 1), 2.0), "50", "frames mode counts frames");
+    }
+
+    #[test]
+    fn a_custom_pattern_replaces_its_tokens_and_keeps_other_text() {
+        let mut s = spec(0, 5);
+        s.pattern = "T-mm min ss s".into();
+        let out = timer_text(&s, 125.0);
+        assert!(out.starts_with("T-02") && out.contains("05"), "{out}");
+        assert!(out.ends_with(" s") && out.contains("min"), "{out}");
+    }
 }
 
 /// Metadata & Timecode Burn-in: sequence / media timecode, names or frame count in a box.
