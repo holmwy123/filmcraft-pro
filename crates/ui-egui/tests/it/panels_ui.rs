@@ -850,6 +850,22 @@ fn effects_search_matches_turkish_casing() {
     }
 }
 
+/// A search keeps every top-level folder in the list, collapsed, while only the matching ones open.
+#[test]
+fn effects_search_still_lists_every_top_level_folder() {
+    let mut d = Driver::demo();
+    d.ok("ui.panel.show", json!({"panel": "Effects"}));
+    d.frames(3);
+    let before = d.ids("effects.folder.").len();
+    d.ok("ui.set", json!({"effectsSearch": "Gaussian"}));
+    d.frames(2);
+    assert!(d.has("effects.item.gaussian_blur"), "the match is listed");
+    assert!(d.has("effects.folder.Video Effects"), "its folder is open");
+    assert!(d.has("effects.folder.Audio Effects"), "a folder with no match is still listed");
+    assert!(d.ids("effects.item.").len() < 20, "and only the matches are shown");
+    assert!(d.ids("effects.folder.").len() >= before.min(5), "folders stay listed");
+}
+
 /// The font of the first run of every text shape drawn this frame, with the text, position and colour.
 fn painted_text(d: &Driver) -> Vec<(String, egui::Pos2, egui::FontId, egui::Color32)> {
     painted_texts(&d.harness)

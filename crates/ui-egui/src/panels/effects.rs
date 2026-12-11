@@ -87,6 +87,8 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
                 items.sort_by_key(|d| (d.category.get(1) == Some(&"Obsolete"), d.category.get(1).copied().unwrap_or(""), d.name.to_ascii_lowercase()));
             }
             if !filter.is_empty() && items.is_empty() {
+                // a search still lists every top-level folder, collapsed, like the reference does
+                folder_row(app, ui, top, 0, "");
                 continue;
             }
             let open = folder_row(app, ui, top, 0, filter);
