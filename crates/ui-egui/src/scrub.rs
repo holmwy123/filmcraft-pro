@@ -20,10 +20,8 @@ use crate::FilmcraftApp;
 
 /// Length of the grain played after each move.
 pub const GRAIN_S: f64 = 0.08;
-/// Fade in / out at the grain's ends, so it doesn't click.
-const RAMP_S: f64 = 0.004;
-/// How long the end of the grain a move interrupts keeps playing, fading out under the new one.
-const CROSSFADE_S: f64 = 0.012;
+/// The most grains sounding at once; with a new one every half grain two overlap, so this is slack.
+const MAX_GRAINS: usize = 6;
 /// How long the stream stays open after the last move once the button is up.
 const LINGER_S: f64 = 0.25;
 /// How long a still pointer with the button held keeps the stream open: well under the device
@@ -57,22 +55,32 @@ pub trait ScrubOut {
     fn configure(&mut self, _hw: &filmcraft_engine::settings::AudioHardwarePrefs, _document_rate: Option<u32>) {}
 }
 
-/// What the audio callback plays next: `left` of `total` frames from `cursor`.
+/// One windowed piece of the sequence's sound: `left` of `total` frames from `cursor` still to play.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct Grain {
     cursor: i64,
     left: i64,
     total: i64,
-    /// The cross-fade when this grain cut another one short: the frames of it left to play, and its
-    /// whole length. The sound the other one stopped on fades out under this one, so a move doesn't
-    /// click.
-    tail_left: i64,
-    tail_total: i64,
+}
+
+/// What the audio callback works from. Grains are overlap-added, each under a Hann window, one
+/// starting every half grain while the playhead is moving: a grain cut short every frame and replaced
+/// (as an earlier version did) buzzes at the frame rate, while overlapped windows sum to a steady level.
+#[derive(Debug, Default)]
+struct GrainState {
+    /// Grains sounding now.
+    active: Vec<Grain>,
+    /// Where the playhead is, waiting for the next grain to start there; the latest move wins.
+    pending: Option<i64>,
+    /// Length of a grain, in frames.
+    total: i64,
+    /// Frames played since the last grain started.
+    since_spawn: i64,
 }
 
 #[derive(Default)]
 pub struct ScrubAudio {
-    grain: Arc<Mutex<Grain>>,
+    grain: Arc<Mutex<GrainState>>,
     /// The scrub stream is open.
     open: bool,
     last_tick: Option<Tick>,
@@ -141,12 +149,11 @@ impl FilmcraftApp {
         if sr == 0 {
             return;
         }
-        let total = ((GRAIN_S * sr as f64) as i64).max(1);
+        let total = ((GRAIN_S * sr as f64) as i64).max(2);
         {
             let mut g = self.scrub.grain.lock().unwrap_or_else(PoisonError::into_inner);
-            let ramp = (((CROSSFADE_S * sr as f64) as i64).max(1)).min(total / 2);
-            let tail_left = g.left.clamp(0, ramp);
-            *g = Grain { cursor: at.to_units_floor(sr as i64), left: total, total, tail_left, tail_total: ramp };
+            g.total = total;
+            g.pending = Some(at.to_units_floor(sr as i64));
         }
         self.scrub.last_move = now;
         if self.scrub.open {
@@ -156,7 +163,7 @@ impl FilmcraftApp {
             return;
         }
         let mix = crate::playback_mix(&self.session, seq_id, sr);
-        let fill = grain_fill(mix, self.scrub.grain.clone(), ((RAMP_S * sr as f64) as i64).max(1));
+        let fill = grain_fill(mix, self.scrub.grain.clone());
         if let Some(out) = self.scrub_out.as_mut() {
             // Opens on the output's own thread: a cold device takes ~0.6 s, too long for this frame.
             self.scrub.open = true;
@@ -171,47 +178,50 @@ impl FilmcraftApp {
     }
 }
 
-/// The scrub stream's callback: the rest of the current grain (faded at its ends), then silence.
-fn grain_fill(mut mix: impl FnMut(i64, &mut [f32], usize) + Send + 'static, grain: Arc<Mutex<Grain>>, ramp: i64) -> Box<dyn FnMut(&mut [f32], usize) + Send> {
-    // The last frame handed to the device: where a grain that cut one short starts its cross-fade.
-    let mut last: Vec<f32> = Vec::new();
+/// The scrub stream's callback: the grains that are sounding, overlapped under Hann windows, then silence.
+fn grain_fill(mut mix: impl FnMut(i64, &mut [f32], usize) + Send + 'static, grain: Arc<Mutex<GrainState>>) -> Box<dyn FnMut(&mut [f32], usize) + Send> {
+    let mut scratch: Vec<f32> = Vec::new();
     Box::new(move |buf: &mut [f32], ch: usize| {
         let ch = ch.max(1);
         let n = (buf.len() / ch) as i64;
-        let (g, take, tail_take) = {
-            let mut g = grain.lock().unwrap_or_else(PoisonError::into_inner);
-            let now = *g;
-            let take = g.left.clamp(0, n);
-            g.cursor = g.cursor.saturating_add(take);
-            g.left -= take;
-            let tail_take = g.tail_left.clamp(0, n);
-            g.tail_left -= tail_take;
-            (now, take, tail_take)
-        };
         buf.fill(0.0);
-        if let Some(part) = buf.get_mut(..(take as usize).saturating_mul(ch)).filter(|p| !p.is_empty()) {
-            mix(g.cursor, part, ch);
-            let done = g.total - g.left;
-            for (i, frame) in part.chunks_mut(ch).enumerate() {
-                let pos = done + i as i64;
-                // in over the cross-fade when a grain replaced another, over the short ramp otherwise
-                let fade_in = if g.tail_total > 0 { g.tail_total } else { ramp };
-                let gain = (pos.min(g.total - 1 - pos) as f32 / fade_in as f32).clamp(0.0, 1.0);
-                frame.iter_mut().for_each(|s| *s *= gain);
+        // which part of each grain this buffer plays, taken under the lock; mixing happens outside it
+        let parts: Vec<(Grain, i64)> = {
+            let mut g = grain.lock().unwrap_or_else(PoisonError::into_inner);
+            let hop = (g.total / 2).max(1);
+            if let Some(cursor) = g.pending
+                && (g.active.is_empty() || (g.since_spawn >= hop && g.active.len() < MAX_GRAINS))
+            {
+                let total = g.total.max(2);
+                g.active.push(Grain { cursor, left: total, total });
+                g.pending = None;
+                g.since_spawn = 0;
+            }
+            let mut parts = Vec::with_capacity(g.active.len());
+            for gr in &mut g.active {
+                let take = gr.left.clamp(0, n);
+                parts.push((*gr, take));
+                gr.cursor = gr.cursor.saturating_add(take);
+                gr.left -= take;
+            }
+            g.active.retain(|gr| gr.left > 0);
+            g.since_spawn = g.since_spawn.saturating_add(n);
+            parts
+        };
+        for (gr, take) in parts {
+            if take <= 0 {
+                continue;
+            }
+            scratch.clear();
+            scratch.resize(take as usize * ch, 0.0);
+            mix(gr.cursor, &mut scratch, ch);
+            let done = gr.total - gr.left;
+            for (i, (out, src)) in buf.chunks_mut(ch).zip(scratch.chunks(ch)).enumerate() {
+                let phase = (done + i as i64) as f32 / gr.total as f32;
+                let gain = 0.5 * (1.0 - (std::f32::consts::TAU * phase).cos());
+                out.iter_mut().zip(src).for_each(|(o, s)| *o += s * gain);
             }
         }
-        // A grain that cut another short starts from where that one stopped, and the held value
-        // fades out under it: the step between the two is what popped. (The device's own samples
-        // are used, so the mixer is asked for one stretch only and its meters show the new grain.)
-        if tail_take > 0 && g.tail_total > 0 && last.len() == ch {
-            let started = g.tail_total - g.tail_left;
-            for (i, frame) in buf.chunks_mut(ch).take(tail_take as usize).enumerate() {
-                let gain = 1.0 - ((started + i as i64) as f32 / g.tail_total as f32).clamp(0.0, 1.0);
-                frame.iter_mut().zip(&last).for_each(|(s, l)| *s += l * gain);
-            }
-        }
-        last.clear();
-        last.extend(buf.rchunks(ch).next().filter(|f| f.len() == ch).into_iter().flatten().copied());
     })
 }
 
@@ -225,47 +235,55 @@ mod tests {
         buf
     }
 
+    fn state(cursor: i64, total: i64) -> Arc<Mutex<GrainState>> {
+        Arc::new(Mutex::new(GrainState { pending: Some(cursor), total, ..GrainState::default() }))
+    }
+
     #[test]
     fn a_grain_plays_once_from_its_cursor_then_silence() {
-        let grain = Arc::new(Mutex::new(Grain { cursor: 1000, left: 300, total: 300, ..Grain::default() }));
+        let grain = state(1000, 300);
         let starts = Arc::new(Mutex::new(Vec::new()));
         let seen = starts.clone();
         let mix = move |c: i64, b: &mut [f32], _: usize| {
             seen.lock().unwrap().push(c);
             b.fill(1.0);
         };
-        let mut fill = grain_fill(mix, grain.clone(), 10);
+        let mut fill = grain_fill(mix, grain.clone());
         let a = run(&mut fill, 256);
         let b = run(&mut fill, 256);
         let c = run(&mut fill, 256);
         assert_eq!(*starts.lock().unwrap(), vec![1000, 1256], "continues where it left off");
-        assert_eq!(a[0], 0.0, "fades in");
-        assert_eq!(a[200], 1.0);
-        assert!(b[..44 * 2].iter().all(|s| *s < 1.0 + f32::EPSILON) && b[43 * 2 + 1] < 0.2, "fades out at its end");
+        assert_eq!(a[0], 0.0, "fades in from nothing");
+        assert!(a[150 * 2] > 0.99, "full level in the middle of the window");
+        assert!(b[43 * 2] < 0.05, "back to nothing at its end");
         assert!(b[44 * 2..].iter().all(|s| *s == 0.0), "then silence");
         assert!(c.iter().all(|s| *s == 0.0));
-        // a new move re-aims it
-        *grain.lock().unwrap() = Grain { cursor: 5000, left: 300, total: 300, ..Grain::default() };
+        // a new move starts a grain there
+        grain.lock().unwrap().pending = Some(5000);
         run(&mut fill, 256);
         assert_eq!(starts.lock().unwrap().last(), Some(&5000));
     }
 
-    /// A move that cuts a grain short must not step from the sound it stopped on to the new
-    /// grain's: that step is the click heard while scrubbing.
+    /// While the playhead keeps moving, new grains overlap the ones sounding: the windows sum to a
+    /// steady level, so there is no dip or step at a hand-over (the buzz of cutting a grain short
+    /// every frame), and the level never exceeds the source's.
     #[test]
-    fn a_grain_that_cuts_another_short_starts_from_where_it_stopped() {
-        let grain = Arc::new(Mutex::new(Grain { cursor: 0, left: 300, total: 300, ..Grain::default() }));
-        // loud and positive before the cursor passes 4000, loud and negative after
-        let mix = |c: i64, b: &mut [f32], _: usize| b.fill(if c < 4000 { 0.8 } else { -0.8 });
-        let mut fill = grain_fill(mix, grain.clone(), 10);
-        let before = run(&mut fill, 100);
-        let ramp = 48;
-        *grain.lock().unwrap() = Grain { cursor: 5000, left: 300, total: 300, tail_left: ramp, tail_total: ramp };
-        let after = run(&mut fill, 100);
-        let joined: Vec<f32> = before.iter().chain(&after).copied().collect();
-        let step = joined.chunks(2).zip(joined.chunks(2).skip(1)).map(|(a, b)| (b[0] - a[0]).abs()).fold(0.0f32, f32::max);
-        assert!(step < 0.3, "no jump where the grain was replaced: {step}");
-        assert!(after[(ramp as usize + 10) * 2] < -0.5, "and the new grain is playing once the cross-fade is over");
+    fn grains_that_overlap_sum_to_a_steady_level() {
+        let grain = state(0, 960);
+        let mut fill = grain_fill(|_, b: &mut [f32], _| b.fill(0.8), grain.clone());
+        let mut out = Vec::new();
+        for i in 0..40 {
+            // the playhead moves every buffer
+            grain.lock().unwrap().pending = Some(i * 10_000);
+            out.extend(run(&mut fill, 120).chunks(2).map(|f| f[0]));
+        }
+        // after the first grain has faded in, up to before the last one fades out
+        let steady = &out[960..out.len() - 960 * 2];
+        let (lo, hi) = steady.iter().fold((f32::MAX, f32::MIN), |(l, h), v| (l.min(*v), h.max(*v)));
+        assert!(hi <= 0.8 + 1e-3, "never louder than the source: {hi}");
+        assert!(lo > 0.8 * 0.8, "no dip between grains: {lo}");
+        let step = out.windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0f32, f32::max);
+        assert!(step < 0.02, "no click: {step}");
     }
 
     type Fill = Box<dyn FnMut(&mut [f32], usize) + Send>;
