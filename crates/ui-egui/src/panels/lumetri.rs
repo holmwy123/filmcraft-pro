@@ -190,7 +190,33 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
                 ("luma_vs_sat", tl!("Luma vs Sat")),
                 ("sat_vs_sat", tl!("Sat vs Sat")),
             ] {
-                ui.label(egui::RichText::new(label).color(t.text_dim));
+                ui.horizontal(|ui| {
+                    ui.label(egui::RichText::new(label).color(t.text_dim));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let flag = format!("{id}_on");
+                        let mut on = e.param(&flag).and_then(|p| p.value.as_bool()).unwrap_or(true);
+                        let r = ui.checkbox(&mut on, "");
+                        app.auto.add_response(&format!("lumetri.curve.{id}.on"), &r, label);
+                        if r.changed() {
+                            set(&mut actions, &flag, json!(on));
+                        }
+                        let target =
+                            crate::state::Eyedropper { clip: clip.0, effect: idx, param: format!("{}{id}", super::lumetri_auto::CURVE_PICK), mask: None };
+                        let armed = app.ui.eyedropper.as_ref() == Some(&target);
+                        let r = crate::icons::button(
+                            ui,
+                            crate::icons::Icon::Eyedropper,
+                            18.0,
+                            armed,
+                            &t,
+                            tl!("Add a point at the colour clicked in the Program monitor"),
+                        );
+                        app.auto.add_response(&format!("lumetri.curve.{id}.pick"), &r, label);
+                        if r.clicked() {
+                            app.ui.eyedropper = if armed { None } else { Some(target) };
+                        }
+                    });
+                });
                 let r = curve_editor(ui, &e, id, true, Color32::WHITE, &t, &mut actions, clip, idx);
                 auto_rows.push((format!("lumetri.curve.{id}"), r, label));
             }

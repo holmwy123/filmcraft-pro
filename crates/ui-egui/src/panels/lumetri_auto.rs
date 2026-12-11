@@ -23,6 +23,20 @@ pub const BASIC: [(&str, f64); 9] = [
 
 /// The eyedropper target that means "white balance" rather than a colour parameter.
 pub const WHITE_BALANCE_PICK: &str = "@whiteBalance";
+/// Eyedropper target prefix of a Hue / Luma / Saturation curve: `@curve:<curve param>`.
+pub const CURVE_PICK: &str = "@curve:";
+
+/// Where a picked colour sits along the horizontal axis of a secondary curve: its hue for the Hue
+/// curves, its brightness for Luma vs Sat, its saturation for Sat vs Sat.
+pub fn curve_axis(curve: &str, rgb: [u8; 3]) -> f32 {
+    let [r, g, b] = rgb.map(|v| f32::from(v) / 255.0);
+    let [h, s, l] = filmcraft_color::rgb_to_hsl(r, g, b);
+    match curve {
+        "luma_vs_sat" => l,
+        "sat_vs_sat" => s,
+        _ => h,
+    }
+}
 
 /// Temperature and Tint (-100..100) that turn the picked sRGB pixel neutral grey, from the gains
 /// the Basic Correction render applies (red 1+.35t, green 1-.3s, blue 1-.35t, in linear light).
@@ -112,6 +126,17 @@ pub fn suggest(luma: &[u64]) -> Vec<(&'static str, f64)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A picked colour lands further along the Hue axis as its hue turns from red to blue, and a
+    /// grey sits at the same place on the Luma axis as a brighter grey does lower.
+    #[test]
+    fn a_picked_colour_maps_to_each_curves_own_axis() {
+        let (red, green, blue) = ([220, 30, 30], [30, 220, 30], [30, 30, 220]);
+        assert!(curve_axis("hue_vs_sat", red) < curve_axis("hue_vs_sat", green));
+        assert!(curve_axis("hue_vs_sat", green) < curve_axis("hue_vs_sat", blue));
+        assert!(curve_axis("luma_vs_sat", [200, 200, 200]) > curve_axis("luma_vs_sat", [40, 40, 40]));
+        assert!(curve_axis("sat_vs_sat", red) > curve_axis("sat_vs_sat", [120, 110, 110]));
+    }
 
     /// A histogram with all its samples between two levels (0 to 1).
     fn between(lo: f64, hi: f64) -> Vec<u64> {

@@ -680,3 +680,30 @@ fn basic_correction_has_a_white_balance_eyedropper() {
     d.frames(2);
     assert_eq!(d.app().ui.eyedropper.as_ref().map(|e| e.param.as_str()), Some("@whiteBalance"));
 }
+
+/// Each Hue / Saturation curve has a tick that switches it off without losing its points.
+#[test]
+fn a_secondary_curve_has_its_own_tick_and_picker() {
+    let mut d = Driver::demo();
+    d.ok("ui.set", json!({"workspace": "Color"}));
+    d.frames(3);
+    let clip = select_first_clip(&mut d);
+    d.exec("effects.apply", json!({"clips": [clip], "effect": "lumetri"}));
+    d.frames(3);
+    d.click("lumetri.section.Curves");
+    d.frames(2);
+    assert!(d.has("lumetri.curve.hue_vs_sat.pick"), "an eyedropper beside the curve");
+    let on = |d: &mut Driver| {
+        let q = d.app().session.active_sequence().unwrap().clone();
+        let (_, it) = q.find_item(filmcraft_project::ClipId(clip)).unwrap();
+        let e = it.effects.iter().find(|e| e.effect == "lumetri").unwrap();
+        e.param("hue_vs_sat_on").and_then(|p| p.value.as_bool()).unwrap()
+    };
+    assert!(on(&mut d));
+    d.click("lumetri.curve.hue_vs_sat.on");
+    d.frames(2);
+    assert!(!on(&mut d), "the tick switches the curve off");
+    d.click("lumetri.curve.hue_vs_sat.pick");
+    d.frames(2);
+    assert!(d.app().ui.eyedropper.is_some(), "the picker is armed for the monitor");
+}

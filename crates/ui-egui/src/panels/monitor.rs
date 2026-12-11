@@ -789,11 +789,45 @@ fn eyedropper(app: &mut FilmcraftApp, ui: &mut egui::Ui, resp: &egui::Response, 
         }
         return;
     }
+    if let Some(curve) = armed.param.strip_prefix(super::lumetri_auto::CURVE_PICK) {
+        add_curve_point_at(app, &armed, curve, rgb);
+        return;
+    }
     let mut params = json!({"clip": armed.clip, "effect": armed.effect, "param": armed.param, "value": eyedropper_value(rgb)});
     if let Some(k) = armed.mask {
         params["mask"] = json!(k);
     }
     if let Err(e) = app.session.execute("effects.setParam", params) {
+        app.ui.status = e.to_string();
+    }
+}
+
+/// The Color Grading eyedropper on a Hue / Luma / Saturation curve: add a point where the picked
+/// colour sits, at the height the curve already has there, so the next drag moves just that colour.
+fn add_curve_point_at(app: &mut FilmcraftApp, armed: &crate::state::Eyedropper, curve: &str, rgb: [u8; 3]) {
+    let x = super::lumetri_auto::curve_axis(curve, rgb).clamp(0.0, 1.0);
+    let Some(pts) = app
+        .session
+        .state
+        .active_sequence
+        .and_then(|seq| app.session.project.sequence(seq))
+        .and_then(|q| q.find_item(filmcraft_project::ClipId(armed.clip)))
+        .and_then(|(_, it)| it.effects.get(armed.effect))
+        .and_then(|e| e.param(curve))
+        .and_then(|p| p.value.as_curve().map(<[[f32; 2]]>::to_vec))
+    else {
+        return;
+    };
+    let y = if pts.is_empty() {
+        0.5
+    } else {
+        let lut = if curve.starts_with("hue_vs_") { filmcraft_render::effects::hue_lut(&pts, 128) } else { filmcraft_render::effects::vs_sat_lut(&pts, 128) };
+        lut.and_then(|l| l.get((x * 127.0).round() as usize).copied()).unwrap_or(0.5)
+    };
+    let mut next = pts;
+    next.push([x, y.clamp(0.0, 1.0)]);
+    let value: Vec<serde_json::Value> = next.iter().map(|q| json!([q[0], q[1]])).collect();
+    if let Err(e) = app.session.execute("effects.setParam", json!({"clip": armed.clip, "effect": armed.effect, "param": curve, "value": value})) {
         app.ui.status = e.to_string();
     }
 }
