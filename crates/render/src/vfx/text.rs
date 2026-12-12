@@ -238,6 +238,75 @@ pub fn timer(img: &mut Image, e: &EffectInstance, cx: &FxCtx) {
     draw_text(img, &text, TextLook { family, pos, px: size, align: chv(e, "alignment"), color, box_alpha: fv(e, "bg_opacity", cx) / 100.0 });
 }
 
+/// The Number Counter's value at `progress` (0 = start, 1 = end; outside that range it carries on
+/// past either end, so a keyframed overshoot shows).
+pub(crate) fn counter_value(start: f64, end: f64, progress: f64) -> f64 {
+    start + (end - start) * progress
+}
+
+/// A number with `decimals` places and, when asked, commas between thousands.
+pub(crate) fn counter_text(value: f64, decimals: usize, separator: bool) -> String {
+    let v = if value.is_finite() { value } else { 0.0 };
+    let s = format!("{:.*}", decimals.min(6), v.abs());
+    let (whole, frac) = s.split_once('.').map_or((s.as_str(), None), |(w, f)| (w, Some(f)));
+    let mut grouped = String::new();
+    for (i, c) in whole.chars().enumerate() {
+        if separator && i > 0 && (whole.len() - i) % 3 == 0 {
+            grouped.push(',');
+        }
+        grouped.push(c);
+    }
+    // no "-0" once rounded
+    let neg = v < 0.0 && s.chars().any(|c| c.is_ascii_digit() && c != '0');
+    format!("{}{grouped}{}", if neg { "-" } else { "" }, frac.map(|f| format!(".{f}")).unwrap_or_default())
+}
+
+/// Number Counter: counts from Start to End, straight across the clip or along a keyframed (and
+/// eased) Progress.
+pub fn number_counter(img: &mut Image, e: &EffectInstance, cx: &FxCtx) {
+    let keyed = e.param("progress").is_some_and(|p| !p.keyframes.is_empty());
+    let progress = if keyed || chv(e, "timing") == 1 {
+        f64::from(fv(e, "progress", cx)) / 100.0
+    } else {
+        cx.env.map_or(0.0, |env| (env.clip_offset() / env.clip_seconds().max(1e-9)).clamp(0.0, 1.0))
+    };
+    let value = counter_value(f64::from(fv(e, "start", cx)), f64::from(fv(e, "end", cx)), progress);
+    let decimals = fv(e, "decimals", cx).round().clamp(0.0, 6.0) as usize;
+    let text = format!("{}{}{}", tv(e, "prefix"), counter_text(value, decimals, bv(e, "separator")), tv(e, "suffix"));
+    let family = if bv(e, "mono") { "JetBrains Mono" } else { "Inter" };
+    let pos = pv(e, "position", cx, img);
+    let size = (fv(e, "size", cx) * cx.px_scale).max(2.0);
+    draw_text(
+        img,
+        &text,
+        TextLook { family, pos, px: size, align: chv(e, "alignment"), color: cv(e, "color", cx), box_alpha: fv(e, "bg_opacity", cx) / 100.0 },
+    );
+}
+
+#[cfg(test)]
+mod counter_tests {
+    use super::{counter_text, counter_value};
+
+    /// Either end can be anything: counting up, down, or from 20 to 50, progress runs between them.
+    #[test]
+    fn the_count_runs_between_any_two_values() {
+        assert_eq!(counter_value(20.0, 50.0, 0.0), 20.0);
+        assert_eq!(counter_value(20.0, 50.0, 1.0), 50.0);
+        let mid = counter_value(20.0, 50.0, 0.5);
+        assert!(mid > 20.0 && mid < 50.0);
+        assert!(counter_value(1_000_000.0, 0.0, 0.25) > counter_value(1_000_000.0, 0.0, 0.75), "counts down too");
+    }
+
+    #[test]
+    fn numbers_are_grouped_and_rounded_as_asked() {
+        assert_eq!(counter_text(1_000_000.0, 0, true), "1,000,000");
+        assert_eq!(counter_text(1_000_000.0, 0, false), "1000000");
+        assert_eq!(counter_text(-1234.567, 2, true), "-1,234.57");
+        assert_eq!(counter_text(999.4, 0, true), "999");
+        assert_eq!(counter_text(-0.2, 0, true), "0", "no minus on a zero");
+    }
+}
+
 #[cfg(test)]
 mod timer_tests {
     use super::{TimerSpec, running_seconds, timer_text, timer_value};

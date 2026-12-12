@@ -838,6 +838,7 @@ fn build_effects() -> Vec<EffectDef> {
         ),
         video("simple_text", "Simple Text", vfx::UTILITY, vec![]),
         video("timer", "Timer", vfx::OWN, vec![]),
+        video("number_counter", "Number Counter", vfx::OWN, vec![]),
         // ---- audio effects ----
         // (defined in effect/audio.rs; appended below)
         EffectDef {

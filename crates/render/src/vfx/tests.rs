@@ -142,6 +142,7 @@ const NEW_IDS: &[&str] = &[
     "track_matte",
     "simple_text",
     "timer",
+    "number_counter",
     "noise",
     "mosaic",
 ];

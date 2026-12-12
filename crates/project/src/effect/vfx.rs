@@ -1136,6 +1136,22 @@ pub(super) fn extend_core(v: &mut [EffectDef]) {
                 col("warn_color", "Warning Color", [1.0, 0.25, 0.2, 1.0]),
                 pct("bg_opacity", "Background Opacity", 0.0),
             ]),
+            "number_counter" => e.params.extend([
+                fs("start", "Start Value", 0.0, (-1e12, 1e12), (0.0, 1000.0), "", 2),
+                fs("end", "End Value", 100.0, (-1e12, 1e12), (0.0, 1000.0), "", 2),
+                ch("timing", "Timing", &["Linear Over Clip", "Follow Progress"], 0),
+                fs("progress", "Progress", 0.0, (-1000.0, 1000.0), (0.0, 100.0), "%", 1),
+                fs("decimals", "Decimal Places", 0.0, (0.0, 6.0), (0.0, 6.0), "", 0),
+                b("separator", "Thousands Separator", true),
+                txt("prefix", "Prefix"),
+                txt("suffix", "Suffix"),
+                pt("position", "Position", f64::NAN, f64::NAN),
+                fs("size", "Size", 96.0, (1.0, 1000.0), (4.0, 300.0), "", 0),
+                b("mono", "Fixed-Width Digits", true),
+                ch("alignment", "Alignment", &["Left", "Center", "Right"], 1),
+                col("color", "Color", [1.0, 1.0, 1.0, 1.0]),
+                pct("bg_opacity", "Background Opacity", 0.0),
+            ]),
             _ => {}
         }
     }
