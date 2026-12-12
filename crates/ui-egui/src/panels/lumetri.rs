@@ -58,7 +58,22 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
                 let _ = app.session.execute("effects.toggleEnabled", json!({"clip": clip.0, "index": idx}));
             }
             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                ui.add(egui::Label::new(egui::RichText::new(tlf!("Master · {name}", name = it.name)).color(t.text_dim)).truncate());
+                // what is graded: this clip in the sequence; grading the source clip (every use of
+                // it at once) is not supported yet, so that chip is shown greyed and says so
+                // each chip gets half the row, so a long clip name is cut short instead of widening the panel
+                let half = vec2(((ui.available_width() - 6.0) / 2.0).max(30.0), ui.spacing().interact_size.y);
+                let source = ui
+                    .allocate_ui(half, |ui| {
+                        ui.add_enabled(false, egui::Button::selectable(false, egui::RichText::new(tlf!("Source · {name}", name = it.name))).truncate())
+                    })
+                    .inner
+                    .on_disabled_hover_text(tl!("Grading the source clip, so every use of it changes at once, is not supported yet"));
+                auto_rows.push(("lumetri.target.source".into(), source.rect, "Source"));
+                let inst = ui
+                    .allocate_ui(half, |ui| ui.add(egui::Button::selectable(true, egui::RichText::new(tlf!("Sequence · {name}", name = it.name))).truncate()))
+                    .inner;
+                let inst = inst.on_hover_text(tl!("Grading this clip in the sequence"));
+                auto_rows.push(("lumetri.target.sequence".into(), inst.rect, "Sequence"));
             });
         });
     });

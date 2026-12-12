@@ -707,3 +707,19 @@ fn a_secondary_curve_has_its_own_tick_and_picker() {
     d.frames(2);
     assert!(d.app().ui.eyedropper.is_some(), "the picker is armed for the monitor");
 }
+
+/// The panel says what it grades: this clip in the sequence. The Source chip is there but greyed,
+/// as grading the source clip is not supported, and clicking it changes nothing.
+#[test]
+fn the_grading_header_names_the_sequence_clip_and_greys_the_source() {
+    let mut d = Driver::demo();
+    d.ok("ui.set", json!({"workspace": "Color"}));
+    d.frames(3);
+    select_first_clip(&mut d);
+    d.frames(3);
+    assert!(d.has("lumetri.target.sequence") && d.has("lumetri.target.source"));
+    let before = d.app().session.project.clone();
+    d.click("lumetri.target.source");
+    d.frames(2);
+    assert_eq!(d.app().session.project, before, "nothing changes");
+}

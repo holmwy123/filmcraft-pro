@@ -1381,7 +1381,7 @@ pub fn lumetri_panel(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
     };
     let idx = it.effects.iter().position(|e| e.effect == "lumetri");
     let mut bui = ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink(6.0)).id_salt("lumetri"));
-    bui.label(egui::RichText::new(tlf!("Master · {name}", name = it.name)).color(t.text_dim));
+    bui.label(egui::RichText::new(tlf!("Sequence · {name}", name = it.name)).color(t.text_dim));
     let Some(idx) = idx else {
         if bui.button(tl!("Add Color Grading to clip")).clicked() {
             let _ = app.session.execute("effects.apply", json!({"clips": [clip.0], "effect": "lumetri"}));
