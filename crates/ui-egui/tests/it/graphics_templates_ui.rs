@@ -215,3 +215,43 @@ fn install_refused_shows_the_reason_on_the_status_bar() {
     let msg = st["ui"]["status"].as_str().unwrap_or_default().to_lowercase();
     assert!(msg.contains("zip archive"), "the refused install left no visible reason: {:?}", st["ui"]["status"]);
 }
+
+/// The browse grid: the star marks a favourite and the star filter keeps only favourites, the
+/// Built-in chip leaves out installed templates, and an applied template moves to the front.
+#[test]
+fn browse_favourites_chips_and_recently_used_first() {
+    let mut d = Driver::demo("favs");
+    d.ok("ui.set", json!({"workspace": "Captions and Graphics"}));
+    d.ok("ui.menu.invoke", json!({"id": "window.panel.EssentialGraphics"}));
+    d.ok("ui.set", json!({"gfxTemplates": {"tab": "browse"}}));
+    d.frames(4);
+    let items = d.ids("gfxTemplates.item.");
+    let last = items.last().cloned().unwrap();
+    let last_id = last.trim_start_matches("gfxTemplates.item.").to_string();
+    assert_ne!(items[0], last, "several templates");
+    // star the last one and filter to favourites
+    d.reveal(&format!("gfxTemplates.star.{last_id}"));
+    d.ok("ui.click", json!({"id": format!("gfxTemplates.star.{last_id}")}));
+    d.frames(2);
+    d.ok("ui.click", json!({"id": "gfxTemplates.favoritesOnly"}));
+    d.frames(2);
+    assert_eq!(d.ids("gfxTemplates.item."), vec![last.clone()], "only the favourite");
+    d.ok("ui.click", json!({"id": "gfxTemplates.favoritesOnly"}));
+    d.frames(2);
+    // every template shipped with the app is built in
+    d.ok("ui.click", json!({"id": "gfxTemplates.chip.builtin"}));
+    d.frames(2);
+    assert_eq!(d.ids("gfxTemplates.item.").len(), items.len());
+    d.ok("ui.click", json!({"id": "gfxTemplates.chip.mine"}));
+    d.frames(2);
+    assert!(d.ids("gfxTemplates.item.").is_empty(), "nothing installed yet");
+    d.ok("ui.click", json!({"id": "gfxTemplates.chip.all"}));
+    d.frames(2);
+    // applying the last template moves it to the front
+    d.reveal(&last);
+    d.ok("ui.click", json!({"id": last}));
+    d.ok("ui.click", json!({"id": "gfxTemplates.apply"}));
+    d.ok("ui.set", json!({"gfxTemplates": {"tab": "browse"}}));
+    d.frames(3);
+    assert_eq!(d.ids("gfxTemplates.item.").first(), Some(&last), "recently used first");
+}

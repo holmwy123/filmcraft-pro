@@ -1230,8 +1230,9 @@ fn drop_targets(app: &mut FilmcraftApp, ui: &mut egui::Ui, seq: &Sequence, layou
             if let Some(row) = row {
                 q["track"] = json!(row.index);
             }
-            if let Err(e) = app.session.execute("graphics.template.apply", q) {
-                app.ui.status = e.to_string();
+            match app.session.execute("graphics.template.apply", q) {
+                Ok(_) => app.ui.gfx_templates.note_used(&template),
+                Err(e) => app.ui.status = e.to_string(),
             }
             crate::panels::clear_drag(ui);
         }

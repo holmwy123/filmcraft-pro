@@ -72,11 +72,58 @@ pub struct GfxTemplatesState {
     /// Category filter ("" = all).
     pub category: String,
     pub selected: Option<String>,
+    /// Which templates: "" all, "mine" (installed), "builtin".
+    pub source: String,
+    /// Show only starred templates.
+    pub favorites_only: bool,
+    /// Starred template ids.
+    pub favorites: Vec<String>,
+    /// Template ids, most recently used first; these lead the grid.
+    pub recent: Vec<String>,
     pub export: Option<ExportDraft>,
     pub replace: Option<ReplaceDraft>,
 }
 
 type Elems = Vec<(String, Rect, String)>;
+
+/// How many recently used templates are remembered.
+const RECENT: usize = 12;
+
+impl GfxTemplatesState {
+    /// Records a template as just used, so it moves to the front of the grid.
+    pub fn note_used(&mut self, id: &str) {
+        self.recent.retain(|r| r != id);
+        self.recent.insert(0, id.to_string());
+        self.recent.truncate(RECENT);
+    }
+
+    /// Stars or unstars a template.
+    pub fn toggle_favorite(&mut self, id: &str) {
+        if self.favorites.iter().any(|f| f == id) {
+            self.favorites.retain(|f| f != id);
+        } else {
+            self.favorites.push(id.to_string());
+        }
+    }
+
+    /// Whether a template passes the source chip and the favourites filter.
+    pub fn admits(&self, id: &str, installed: bool) -> bool {
+        let source = match self.source.as_str() {
+            "mine" => installed,
+            "builtin" => !installed,
+            _ => true,
+        };
+        source && (!self.favorites_only || self.favorites.iter().any(|f| f == id))
+    }
+
+    /// Orders ids with the recently used first (most recent leading), the rest keeping their order.
+    pub fn recent_first<'a>(&self, ids: impl IntoIterator<Item = &'a str>) -> Vec<&'a str> {
+        let mut v: Vec<&str> = ids.into_iter().collect();
+        let rank = |id: &str| self.recent.iter().position(|r| r == id).unwrap_or(usize::MAX);
+        v.sort_by_key(|id| rank(id));
+        v
+    }
+}
 
 // ------------------------------------------------------------------------------------------------
 // Library cache and thumbnails
@@ -177,6 +224,23 @@ fn browse(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
     b.set_clip_rect(rect);
     let st = &mut app.ui.gfx_templates;
     b.horizontal(|ui| {
+        for (key, label) in [("", tl!("All")), ("mine", tl!("My Templates")), ("builtin", tl!("Built-in"))] {
+            let r = ui.selectable_label(st.source == key, label);
+            elems.push((format!("gfxTemplates.chip.{}", if key.is_empty() { "all" } else { key }), r.rect, label.to_string()));
+            if r.clicked() {
+                st.source = key.to_string();
+            }
+        }
+        ui.add_space(8.0);
+        let r = ui.selectable_label(st.favorites_only, "★").on_hover_text(tl!("Show favourites only"));
+        let r = crate::widgets::accessible_name(r, "Favourites only");
+        elems.push(("gfxTemplates.favoritesOnly".into(), r.rect, "Favourites only".into()));
+        if r.clicked() {
+            st.favorites_only = !st.favorites_only;
+        }
+    });
+    b.add_space(4.0);
+    b.horizontal(|ui| {
         let r = crate::widgets::accessible_name(
             ui.add(egui::TextEdit::singleline(&mut st.query).hint_text(tl!("Search templates")).desired_width((ui.available_width() - 230.0).max(110.0))),
             "Search templates",
@@ -197,17 +261,23 @@ fn browse(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
     });
     b.add_space(6.0);
     let q = st.query.trim();
-    let shown: Vec<&LibraryEntry> = lib
+    let passing: Vec<&LibraryEntry> = lib
         .iter()
         .filter(|e| {
             let tt = &e.template;
-            (st.category.is_empty() || tt.category == st.category)
+            st.admits(&tt.id, e.path.is_some())
+                && (st.category.is_empty() || tt.category == st.category)
                 && (crate::i18n::matches_query(&tt.name, q)
                     || crate::i18n::matches_query(&tt.category, q)
                     || crate::i18n::matches_query(&tt.description, q)
                     || tt.tags.iter().any(|x| crate::i18n::matches_query(x, q)))
         })
         .collect();
+    // recently used templates lead the grid
+    let order = st.recent_first(passing.iter().map(|e| e.template.id.as_str()));
+    let shown: Vec<&LibraryEntry> = order.iter().filter_map(|id| passing.iter().find(|e| e.template.id == *id).copied()).collect();
+    let favorites = st.favorites.clone();
+    let mut star: Option<String> = None;
     let selected = st.selected.clone();
     let card = vec2(160.0, 90.0 + 34.0);
     let avail = (b.available_width()).max(card.x);
@@ -257,6 +327,19 @@ fn browse(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
                         }
                         crate::dock::paint_widget_focus(ui.painter(), &resp, &t);
                         elems.push((format!("gfxTemplates.item.{}", e.template.id), r, e.template.name.clone()));
+                        // favourite star at the top right of the thumbnail
+                        let fav = favorites.iter().any(|f| f == &e.template.id);
+                        let sr = Rect::from_center_size(pos2(ir.max.x - 9.0, ir.min.y + 9.0), vec2(16.0, 16.0));
+                        if fav || resp.hovered() || ui.rect_contains_pointer(sr) {
+                            let sresp = ui.interact(sr, ui.scope_id().with(("gfx-star", &e.template.id)), Sense::click());
+                            let col = if fav { Color32::from_rgb(0xf2, 0xc2, 0x3c) } else { t.text_dim };
+                            ui.painter().text(sr.center(), Align2::CENTER_CENTER, if fav { "★" } else { "☆" }, Tokens::ui(13.0), col);
+                            sresp.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, fav, crate::i18n::t("Favourite")));
+                            if sresp.clicked() {
+                                star = Some(e.template.id.clone());
+                            }
+                        }
+                        elems.push((format!("gfxTemplates.star.{}", e.template.id), sr, "Favourite".into()));
                         let resp = resp.on_hover_text(crate::i18n::t(&e.template.description));
                         if resp.drag_started_by(egui::PointerButton::Primary) {
                             crate::panels::start_drag_template(ui, &e.template.id, &e.template.name);
@@ -295,8 +378,12 @@ fn browse(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
     if let Some(s) = new_sel {
         app.ui.gfx_templates.selected = Some(s);
     }
+    if let Some(id) = star {
+        app.ui.gfx_templates.toggle_favorite(&id);
+    }
     if let Some(id) = apply {
         app.ui.gfx_templates.selected = Some(id.clone());
+        app.ui.gfx_templates.note_used(&id);
         actions.push(("graphics.template.apply".into(), json!({"template": id})));
     }
     for (id, r, l) in elems {
@@ -814,5 +901,37 @@ fn replace_dialog(app: &mut FilmcraftApp, ctx: &egui::Context) {
         },
         Some(false) => app.ui.gfx_templates.replace = None,
         None => app.ui.gfx_templates.replace = Some(d),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::GfxTemplatesState;
+
+    /// Recently used templates lead in the order they were last used; the rest keep their order.
+    #[test]
+    fn recently_used_templates_lead_the_grid() {
+        let mut st = GfxTemplatesState::default();
+        st.note_used("c");
+        st.note_used("a");
+        st.note_used("c");
+        assert_eq!(st.recent_first(["a", "b", "c", "d"]), vec!["c", "a", "b", "d"]);
+    }
+
+    /// The chips split installed templates from built-in ones, and the star filter keeps only favourites.
+    #[test]
+    fn chips_and_star_filter_the_grid() {
+        let mut st = GfxTemplatesState::default();
+        assert!(st.admits("x", true) && st.admits("y", false));
+        st.source = "mine".into();
+        assert!(st.admits("x", true) && !st.admits("y", false));
+        st.source = "builtin".into();
+        assert!(!st.admits("x", true) && st.admits("y", false));
+        st.source.clear();
+        st.toggle_favorite("x");
+        st.favorites_only = true;
+        assert!(st.admits("x", true) && !st.admits("y", false));
+        st.toggle_favorite("x");
+        assert!(!st.admits("x", true), "unstarred");
     }
 }
