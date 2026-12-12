@@ -177,6 +177,20 @@ fn scrub_frames_follow_the_template_through_time() {
     assert!(changed > 0, "at least one template animates");
 }
 
+/// A template whose text asks for a font nobody has reports it as missing; the built-ins need none.
+#[test]
+fn a_template_reports_the_fonts_it_is_missing() {
+    let s = demo("gt-fonts");
+    for e in super::library(&s) {
+        assert!(super::missing_fonts(&e.template).is_empty(), "{}: {:?}", e.template.id, super::missing_fonts(&e.template));
+    }
+    let mut t = super::library(&s).into_iter().next().unwrap().template;
+    let layer = t.layers.iter_mut().find(|e| e.effect == filmcraft_project::graphic::TEXT_LAYER).unwrap();
+    layer.params.get_mut("font").unwrap().value = ParamValue::Text("No Such Family Xq".into());
+    assert_eq!(super::missing_fonts(&t).len(), 1);
+    assert!(super::missing_fonts(&t)[0].starts_with("No Such Family Xq"));
+}
+
 #[test]
 fn template_thumbnail_dimensions_fit_a_bounded_rectangle() {
     assert_eq!(super::thumbnail_dimensions([1920, 1080], 160), (160, 90));

@@ -163,7 +163,30 @@ fn cached_library(app: &FilmcraftApp, ctx: &egui::Context) -> Vec<LibraryEntry> 
 }
 
 fn invalidate(ctx: &egui::Context) {
-    ctx.data_mut(|d| d.remove::<Lib>(lib_id()));
+    ctx.data_mut(|d| {
+        d.remove::<Lib>(lib_id());
+        d.remove::<MissingFonts>(missing_id());
+    });
+}
+
+/// Missing fonts by template id, worked out once per library load (it decodes the embedded fonts).
+type MissingFonts = Arc<std::collections::HashMap<String, Vec<String>>>;
+
+fn missing_id() -> egui::Id {
+    egui::Id::unique("gfx-missing-fonts")
+}
+
+fn missing_fonts_cached(ctx: &egui::Context, e: &LibraryEntry) -> Vec<String> {
+    if let Some(v) = ctx.data(|d| d.get_temp::<MissingFonts>(missing_id())).and_then(|m| m.get(&e.template.id).cloned()) {
+        return v;
+    }
+    let v = filmcraft_engine::graphic_templates::missing_fonts(&e.template);
+    ctx.data_mut(|d| {
+        let mut m: std::collections::HashMap<String, Vec<String>> = d.get_temp::<MissingFonts>(missing_id()).map(|m| (*m).clone()).unwrap_or_default();
+        m.insert(e.template.id.clone(), v.clone());
+        d.insert_temp(missing_id(), Arc::new(m));
+    });
+    v
 }
 
 const THUMB_W: u32 = 192;
@@ -375,6 +398,25 @@ fn browse(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
                             }
                         }
                         elems.push((format!("gfxTemplates.star.{}", e.template.id), sr, "Favourite".into()));
+                        // a template that asks for fonts this computer lacks says so before it is used
+                        if ui.is_rect_visible(r) {
+                            let missing = missing_fonts_cached(ui.ctx(), e);
+                            if !missing.is_empty() {
+                                let br = Rect::from_min_size(ir.min + vec2(3.0, 3.0), vec2(if list { 18.0 } else { 86.0 }, 16.0));
+                                ui.painter().rect_filled(br, 3.0, Color32::from_rgb(0xff, 0xa0, 0x60));
+                                ui.painter().text(
+                                    br.center(),
+                                    Align2::CENTER_CENTER,
+                                    if list { "!" } else { tl!("Fonts missing") },
+                                    Tokens::ui(10.0),
+                                    Color32::BLACK,
+                                );
+                                let names = missing.join(", ");
+                                let bresp = ui.interact(br, ui.scope_id().with(("gfx-fonts", &e.template.id)), Sense::hover());
+                                bresp.on_hover_text(tlf!("Missing fonts: {names}. A stand-in font is used until they are installed.", names));
+                                elems.push((format!("gfxTemplates.fontsMissing.{}", e.template.id), br, "Fonts missing".into()));
+                            }
+                        }
                         let resp = resp.on_hover_text(crate::i18n::t(&e.template.description));
                         if resp.drag_started_by(egui::PointerButton::Primary) {
                             crate::panels::start_drag_template(ui, &e.template.id, &e.template.name);

@@ -144,7 +144,32 @@ fn entry_json(e: &LibraryEntry) -> Value {
         "canvas": t.canvas, "duration": t.duration.0, "seconds": t.duration.seconds(), "layers": t.layers.len(),
         "roll": t.graphic.roll.mode.label(), "controls": t.controls.iter().map(control_json).collect::<Vec<_>>(),
         "fonts": t.resources.fonts.iter().map(|f| json!({"family": f.family, "style": f.style, "license": f.license})).collect::<Vec<_>>(),
+        "missingFonts": missing_fonts(t),
     })
+}
+
+/// The fonts a template's text uses that neither it carries nor this computer has, as
+/// "Family Style", in the order they are first used.
+pub fn missing_fonts(t: &GraphicsTemplate) -> Vec<String> {
+    register_fonts(t);
+    let mut out: Vec<String> = Vec::new();
+    let mut check = |fam: &str, st: &str| {
+        let (fam, st) = (if fam.is_empty() { "Inter" } else { fam }, if st.is_empty() { "Regular" } else { st });
+        let name = format!("{fam} {st}");
+        if !out.contains(&name) && filmcraft_text::resolve(fam, st).missing {
+            out.push(name);
+        }
+    };
+    for e in t.layers.iter().filter(|e| e.effect == graphic::TEXT_LAYER) {
+        let (fam, st) = (text_of(e, "font"), text_of(e, "font_style"));
+        check(&fam, &st);
+        for r in e.layer.as_ref().map(|x| x.runs.as_slice()).unwrap_or_default() {
+            if r.style.font.is_some() || r.style.font_style.is_some() {
+                check(r.style.font.as_deref().unwrap_or(&fam), r.style.font_style.as_deref().unwrap_or(&st));
+            }
+        }
+    }
+    out
 }
 
 /// Render a template's thumbnail (static: rolls are shown at rest) as straight sRGB RGBA8,
