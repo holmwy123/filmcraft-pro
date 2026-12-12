@@ -150,10 +150,30 @@ fn entry_json(e: &LibraryEntry) -> Value {
 /// Render a template's thumbnail (static: rolls are shown at rest) as straight sRGB RGBA8,
 /// `w` pixels wide with the template's aspect ratio. Returns (width, height, pixels).
 pub fn thumbnail(t: &GraphicsTemplate, w: u32) -> (u32, u32, Vec<u8>) {
+    // a moment into the clip, so intro animations have settled a little
+    thumbnail_frame(t, w, Tick((t.duration.0 / 2).min(filmcraft_time::TICKS_PER_SECOND)), false)
+}
+
+/// How many frames a hover-scrub across a template's thumbnail steps through.
+pub const SCRUB_STEPS: u32 = 12;
+
+/// The thumbnail at step `step` of [`SCRUB_STEPS`] through the template, for scrubbing its preview.
+pub fn thumbnail_at(t: &GraphicsTemplate, w: u32, step: u32) -> Arc<(u32, u32, Vec<u8>)> {
+    let step = step.min(SCRUB_STEPS - 1);
+    let at = Tick((i128::from(t.duration.0) * i128::from(step) / i128::from(SCRUB_STEPS - 1)) as i64).min(Tick((t.duration.0 - 1).max(0)));
+    // scrubbing plays the template as it runs, rolls and crawls included
+    cached(t, w, step, || thumbnail_frame(t, w, at, true))
+}
+
+/// One frame of the template; `rolling` keeps its roll or crawl, which the still leaves out so it
+/// shows the text.
+fn thumbnail_frame(t: &GraphicsTemplate, w: u32, at: Tick, rolling: bool) -> (u32, u32, Vec<u8>) {
     let (w, h) = thumbnail_dimensions(t.canvas, w);
     register_fonts(t);
     let mut meta = t.graphic.clone();
-    meta.roll.mode = RollMode::Off;
+    if !rolling {
+        meta.roll.mode = RollMode::Off;
+    }
     let mut p = Project::new("thumb");
     let rate = filmcraft_time::FrameRate::FPS_30;
     let g = p.add_item("G", Label::Rose, ItemKind::Graphic { width: t.canvas[0], height: t.canvas[1], rate }, None);
@@ -168,8 +188,6 @@ pub fn thumbnail(t: &GraphicsTemplate, w: u32) -> (u32, u32, Vec<u8>) {
     };
     it.effects.extend(t.layers.iter().cloned());
     it.graphic = Some(Box::new(meta));
-    // a moment into the clip, so intro animations have settled a little
-    let at = Tick((t.duration.0 / 2).min(filmcraft_time::TICKS_PER_SECOND));
     let mut img = filmcraft_render::image::Image::new(w as usize, h as usize);
     // fit both sides: a capped height leaves `w / canvas width` too large for a tall canvas
     let k = (w as f64 / t.canvas[0].max(1) as f64).min(h as f64 / t.canvas[1].max(1) as f64);
@@ -192,14 +210,20 @@ fn thumbnail_dimensions(canvas: [u32; 2], requested_width: u32) -> (u32, u32) {
 
 /// Cached thumbnails by template id + content + width (the UI asks every frame).
 pub fn thumbnail_cached(t: &GraphicsTemplate, w: u32) -> Arc<(u32, u32, Vec<u8>)> {
-    static CACHE: OnceLock<Mutex<std::collections::HashMap<(String, u64, u32), Arc<(u32, u32, Vec<u8>)>>>> = OnceLock::new();
+    cached(t, w, u32::MAX, || thumbnail(t, w))
+}
+
+/// Thumbnails by template id + content + width + scrub step (`u32::MAX`: the still).
+fn cached(t: &GraphicsTemplate, w: u32, step: u32, make: impl FnOnce() -> (u32, u32, Vec<u8>)) -> Arc<(u32, u32, Vec<u8>)> {
+    type Cache = Mutex<std::collections::HashMap<(String, u64, u32, u32), Arc<(u32, u32, Vec<u8>)>>>;
+    static CACHE: OnceLock<Cache> = OnceLock::new();
     let json = t.to_json();
     let h = json.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3));
-    let key = (t.id.clone(), h, w);
+    let key = (t.id.clone(), h, w, step);
     if let Some(v) = CACHE.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner()).get(&key) {
         return v.clone();
     }
-    let v = Arc::new(thumbnail(t, w));
+    let v = Arc::new(make());
     let mut c = CACHE.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
     if c.len() > 256 {
         c.clear();

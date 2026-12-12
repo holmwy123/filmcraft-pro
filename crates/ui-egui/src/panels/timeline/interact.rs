@@ -1222,8 +1222,14 @@ fn drop_targets(app: &mut FilmcraftApp, ui: &mut egui::Ui, seq: &Sequence, layou
         let t = snap(app, seq, layout, rate.snap_nearest(layout.tick_at(p.x).max(Tick::ZERO)), &[]);
         let row = layout.row_at(p.y).cloned().filter(|r| r.kind == TrackKind::Video);
         if let Some(row) = &row {
-            let r = Rect::from_min_max(pos2(layout.x_of(t), row.rect.min.y + 1.0), pos2(layout.x_of(t) + 60.0, row.rect.max.y - 1.0));
+            // the clip the drop will make: as long as the template, in the graphics label colour
+            let (dur, name) = crate::panels::graphics_templates::template_duration(app, ui.ctx(), &template).unwrap_or((rate.frame_duration(), String::new()));
+            let x1 = layout.x_of(t + dur).max(layout.x_of(t) + 8.0);
+            let r = Rect::from_min_max(pos2(layout.x_of(t), row.rect.min.y + 1.0), pos2(x1, row.rect.max.y - 1.0));
+            let fill = crate::panels::settings::label_color(app, filmcraft_project::Label::Rose).gamma_multiply(0.75);
+            ui.painter().rect_filled(r, 3.0, fill);
             ui.painter().rect_stroke(r, 3.0, Stroke::new(1.5, Color32::WHITE), StrokeKind::Inside);
+            ui.painter().with_clip_rect(r).text(r.left_center() + vec2(5.0, 0.0), Align2::LEFT_CENTER, name, crate::theme::Tokens::ui(11.0), Color32::BLACK);
         }
         if drop_released(&ctx) {
             let mut q = json!({"template": template, "time": t.0});

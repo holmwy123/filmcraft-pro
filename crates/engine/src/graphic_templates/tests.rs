@@ -162,6 +162,21 @@ fn builtin_templates_apply_and_thumbnail() {
     }
 }
 
+/// Scrubbing a template's thumbnail shows it changing: some built-in template animates in, so its
+/// first scrub frame differs from a later one, and every frame keeps the thumbnail's size.
+#[test]
+fn scrub_frames_follow_the_template_through_time() {
+    let s = demo("gt-scrub");
+    let mut changed = 0;
+    for e in super::library(&s) {
+        let first = super::thumbnail_at(&e.template, 96, 0);
+        let mid = super::thumbnail_at(&e.template, 96, super::SCRUB_STEPS / 2);
+        assert_eq!((first.0, first.1), (mid.0, mid.1), "{}", e.template.id);
+        changed += usize::from(first.2 != mid.2);
+    }
+    assert!(changed > 0, "at least one template animates");
+}
+
 #[test]
 fn template_thumbnail_dimensions_fit_a_bounded_rectangle() {
     assert_eq!(super::thumbnail_dimensions([1920, 1080], 160), (160, 90));

@@ -255,3 +255,29 @@ fn browse_favourites_chips_and_recently_used_first() {
     d.frames(3);
     assert_eq!(d.ids("gfxTemplates.item.").first(), Some(&last), "recently used first");
 }
+
+/// The list view shows the same templates as rows: wider and shorter than the grid's cards.
+#[test]
+fn browse_list_view_shows_the_same_templates_as_rows() {
+    let mut d = Driver::demo("list");
+    d.ok("ui.set", json!({"workspace": "Captions and Graphics"}));
+    d.ok("ui.menu.invoke", json!({"id": "window.panel.EssentialGraphics"}));
+    d.ok("ui.set", json!({"gfxTemplates": {"tab": "browse"}}));
+    d.frames(4);
+    let grid = d.ids("gfxTemplates.item.");
+    let card = d.expect_rect(&grid[0]);
+    d.ok("ui.click", json!({"id": "gfxTemplates.view.list"}));
+    d.frames(3);
+    let rows = d.ids("gfxTemplates.item.");
+    let mut a = grid.clone();
+    let mut b = rows.clone();
+    a.sort();
+    b.sort();
+    assert_eq!(a, b, "the same templates");
+    let row = d.expect_rect(&rows[0]);
+    assert!(row[3] < card[3] && row[2] > card[2], "rows are wider and shorter: {row:?} vs {card:?}");
+    d.ok("ui.click", json!({"id": "gfxTemplates.view.grid"}));
+    d.frames(2);
+    let first = d.ids("gfxTemplates.item.")[0].clone();
+    assert!(d.expect_rect(&first)[3] > row[3], "back to cards");
+}

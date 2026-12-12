@@ -21,7 +21,7 @@ use crate::widgets::CenteredDialog as _;
 use std::sync::Arc;
 
 use egui::{Align2, Color32, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
-use filmcraft_engine::graphic_templates::{LibraryEntry, library, thumbnail_cached};
+use filmcraft_engine::graphic_templates::{LibraryEntry, SCRUB_STEPS, library, thumbnail_at, thumbnail_cached};
 use filmcraft_project::graphic::{self, layer_display_name, layer_indices};
 use filmcraft_project::gtemplate::ControlKind;
 use filmcraft_project::{ClipId, ParamValue, RollMode, TrackItem};
@@ -80,11 +80,24 @@ pub struct GfxTemplatesState {
     pub favorites: Vec<String>,
     /// Template ids, most recently used first; these lead the grid.
     pub recent: Vec<String>,
+    /// Show the templates as a list of rows instead of a grid of cards.
+    pub list_view: bool,
     pub export: Option<ExportDraft>,
     pub replace: Option<ReplaceDraft>,
 }
 
 type Elems = Vec<(String, Rect, String)>;
+
+/// Which scrub frame a pointer at `x` across a thumbnail shows: the first at the left edge, the last at the right.
+fn scrub_step(thumb: Rect, x: f32) -> u32 {
+    let f = ((x - thumb.min.x) / thumb.width().max(1.0)).clamp(0.0, 1.0);
+    (f * (SCRUB_STEPS - 1) as f32).round() as u32
+}
+
+/// A template's length and name, for the timeline's drop ghost.
+pub fn template_duration(app: &FilmcraftApp, ctx: &egui::Context, id: &str) -> Option<(filmcraft_time::Tick, String)> {
+    cached_library(app, ctx).into_iter().find(|e| e.template.id == id).map(|e| (e.template.duration, e.template.name))
+}
 
 /// How many recently used templates are remembered.
 const RECENT: usize = 12;
@@ -155,14 +168,15 @@ fn invalidate(ctx: &egui::Context) {
 
 const THUMB_W: u32 = 192;
 
-fn thumb_texture(ctx: &egui::Context, e: &LibraryEntry) -> egui::TextureHandle {
-    let px = thumbnail_cached(&e.template, THUMB_W);
-    let key = egui::Id::unique(("gfx-thumb", e.template.id.as_str(), Arc::as_ptr(&px) as usize));
+/// The still thumbnail, or with `step` a frame of the hover-scrub through the template.
+fn thumb_texture(ctx: &egui::Context, e: &LibraryEntry, step: Option<u32>) -> egui::TextureHandle {
+    let px = step.map_or_else(|| thumbnail_cached(&e.template, THUMB_W), |k| thumbnail_at(&e.template, THUMB_W, k));
+    let key = egui::Id::unique(("gfx-thumb", e.template.id.as_str(), step, Arc::as_ptr(&px) as usize));
     if let Some(t) = ctx.data(|d| d.get_temp::<egui::TextureHandle>(key)) {
         return t;
     }
     let img = egui::ColorImage::from_rgba_unmultiplied([px.0 as usize, px.1 as usize], &px.2);
-    let t = ctx.load_texture(format!("gfx-thumb-{}", e.template.id), img, egui::TextureOptions::LINEAR);
+    let t = ctx.load_texture(format!("gfx-thumb-{}-{step:?}", e.template.id), img, egui::TextureOptions::LINEAR);
     ctx.data_mut(|d| d.insert_temp(key, t.clone()));
     t
 }
@@ -232,6 +246,13 @@ fn browse(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
             }
         }
         ui.add_space(8.0);
+        for (list, glyph, id, label) in [(false, "▦", "grid", tl!("Grid view")), (true, "☰", "list", tl!("List view"))] {
+            let r = crate::widgets::accessible_name(ui.selectable_label(st.list_view == list, glyph).on_hover_text(label), label);
+            elems.push((format!("gfxTemplates.view.{id}"), r.rect, label.to_string()));
+            if r.clicked() {
+                st.list_view = list;
+            }
+        }
         let r = ui.selectable_label(st.favorites_only, "★").on_hover_text(tl!("Show favourites only"));
         let r = crate::widgets::accessible_name(r, "Favourites only");
         elems.push(("gfxTemplates.favoritesOnly".into(), r.rect, "Favourites only".into()));
@@ -279,9 +300,11 @@ fn browse(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
     let favorites = st.favorites.clone();
     let mut star: Option<String> = None;
     let selected = st.selected.clone();
-    let card = vec2(160.0, 90.0 + 34.0);
-    let avail = (b.available_width()).max(card.x);
-    let cols = ((avail + 8.0) / (card.x + 8.0)).floor().max(1.0) as usize;
+    let list = st.list_view;
+    let avail = b.available_width().max(160.0);
+    // a list row: a small thumbnail with the name and category beside it
+    let card = if list { vec2(avail - 4.0, 46.0) } else { vec2(160.0, 90.0 + 34.0) };
+    let cols = if list { 1 } else { ((avail + 8.0) / (card.x + 8.0)).floor().max(1.0) as usize };
     let mut new_sel: Option<String> = None;
     let mut apply: Option<String> = None;
     egui::ScrollArea::vertical().id_salt("gfx-browse-scroll").max_height((rect.max.y - b.cursor().min.y - 40.0).max(60.0)).auto_shrink([false, false]).show(
@@ -310,18 +333,30 @@ fn browse(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
                                 t.field_bg
                             },
                         );
-                        let ir = Rect::from_min_size(r.min + vec2(5.0, 5.0), vec2(card.x - 10.0, 84.0));
+                        let ir = if list {
+                            Rect::from_min_size(r.min + vec2(4.0, 4.0), vec2(68.0, 38.0))
+                        } else {
+                            Rect::from_min_size(r.min + vec2(5.0, 5.0), vec2(card.x - 10.0, 84.0))
+                        };
                         // dark checker-free backdrop so white titles read
                         ui.painter().rect_filled(ir, 2.0, Color32::from_rgb(0x2a, 0x30, 0x3a));
-                        let tex = thumb_texture(ui.ctx(), e);
+                        // moving across the thumbnail scrubs through the template
+                        let step = ui.ctx().pointer_hover_pos().filter(|p| resp.hovered() && ir.contains(*p)).map(|p| scrub_step(ir, p.x));
+                        let tex = thumb_texture(ui.ctx(), e, step);
                         let sz = tex.size_vec2();
                         let k = (ir.width() / sz.x).min(ir.height() / sz.y);
                         let tr = Rect::from_center_size(ir.center(), sz * k);
                         ui.painter().image(tex.id(), tr, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
-                        ui.painter().text(pos2(r.min.x + 6.0, ir.max.y + 6.0), Align2::LEFT_TOP, name, Tokens::ui(11.5), t.text);
+                        if let Some(k) = step {
+                            let f = k as f32 / (SCRUB_STEPS - 1) as f32;
+                            let bar = Rect::from_min_max(pos2(ir.min.x, ir.max.y - 2.0), pos2(ir.min.x + ir.width() * f, ir.max.y));
+                            ui.painter().rect_filled(bar, 0.0, t.accent);
+                        }
+                        let text_at = if list { pos2(ir.max.x + 8.0, r.min.y + 7.0) } else { pos2(r.min.x + 6.0, ir.max.y + 6.0) };
+                        ui.painter().text(text_at, Align2::LEFT_TOP, name, Tokens::ui(11.5), t.text);
                         let category = crate::i18n::t(&e.template.category);
                         let sub = if e.path.is_some() { tlf!("{category} · My Template", category) } else { category.to_string() };
-                        ui.painter().text(pos2(r.min.x + 6.0, ir.max.y + 20.0), Align2::LEFT_TOP, sub, Tokens::ui(10.0), t.text_faint);
+                        ui.painter().text(text_at + vec2(0.0, 14.0), Align2::LEFT_TOP, sub, Tokens::ui(10.0), t.text_faint);
                         if on {
                             ui.painter().rect_stroke(r, 4.0, Stroke::new(1.5, t.accent), StrokeKind::Inside);
                         }
@@ -907,6 +942,15 @@ fn replace_dialog(app: &mut FilmcraftApp, ctx: &egui::Context) {
 #[cfg(test)]
 mod tests {
     use super::GfxTemplatesState;
+
+    /// The scrub runs from the template's start at the thumbnail's left edge to its end at the right.
+    #[test]
+    fn scrubbing_across_a_thumbnail_runs_from_start_to_end() {
+        let r = egui::Rect::from_min_size(egui::pos2(10.0, 0.0), egui::vec2(100.0, 50.0));
+        assert_eq!(super::scrub_step(r, 0.0), 0);
+        assert!(super::scrub_step(r, 40.0) < super::scrub_step(r, 80.0));
+        assert_eq!(super::scrub_step(r, 500.0), super::SCRUB_STEPS - 1);
+    }
 
     /// Recently used templates lead in the order they were last used; the rest keep their order.
     #[test]
