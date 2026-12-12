@@ -82,11 +82,93 @@ pub struct GfxTemplatesState {
     pub recent: Vec<String>,
     /// Show the templates as a list of rows instead of a grid of cards.
     pub list_view: bool,
+    /// The browser's folders, in the order made.
+    pub folders: Vec<String>,
+    /// Template id → the folder it is filed in (none: the top level).
+    pub folder_of: std::collections::BTreeMap<String, String>,
+    /// The folder the grid shows; `None` is the top level.
+    pub open_folder: Option<String>,
+    /// The folder whose name is being typed, with the name so far.
+    pub renaming: Option<(String, String)>,
     pub export: Option<ExportDraft>,
     pub replace: Option<ReplaceDraft>,
 }
 
 type Elems = Vec<(String, Rect, String)>;
+
+/// The folder bar: at the top level a button per folder (with how many templates it holds), inside
+/// a folder the way back; right-click a folder to rename or delete it, and a new folder starts
+/// with its name ready to type.
+fn folder_bar(ui: &mut egui::Ui, st: &mut GfxTemplatesState, elems: &mut Elems, t: &Tokens) {
+    if let Some((from, mut name)) = st.renaming.clone() {
+        ui.horizontal(|ui| {
+            ui.label(tl!("Folder name:"));
+            let r = ui.text_edit_singleline(&mut name);
+            elems.push(("gfxTemplates.folderName".into(), r.rect, "Folder name".into()));
+            r.request_focus();
+            let done = r.lost_focus() || ui.input(|i| i.key_pressed(egui::Key::Enter));
+            let cancel = ui.input(|i| i.key_pressed(egui::Key::Escape));
+            if cancel {
+                st.renaming = None;
+            } else if done {
+                st.rename_folder(&from, &name);
+                st.renaming = None;
+            } else {
+                st.renaming = Some((from, name));
+            }
+        });
+        ui.add_space(4.0);
+    }
+    match st.open_folder.clone() {
+        Some(open) => {
+            ui.horizontal(|ui| {
+                let r = ui.button(format!("‹ {}", tl!("All Templates")));
+                elems.push(("gfxTemplates.folderBack".into(), r.rect, "All Templates".into()));
+                if r.clicked() {
+                    st.open_folder = None;
+                }
+                ui.label(egui::RichText::new(format!("📁 {open}")).color(t.text));
+            });
+            ui.add_space(4.0);
+        }
+        None if !st.folders.is_empty() => {
+            let mut open = None;
+            let mut rename = None;
+            let mut delete = None;
+            ui.horizontal_wrapped(|ui| {
+                for f in &st.folders {
+                    let n = st.folder_of.values().filter(|x| *x == f).count();
+                    let r = ui.button(format!("📁 {f} ({n})"));
+                    elems.push((format!("gfxTemplates.folder.{f}"), r.rect, f.clone()));
+                    if r.clicked() {
+                        open = Some(f.clone());
+                    }
+                    r.context_menu(|ui| {
+                        if ui.button(tl!("Rename…")).clicked() {
+                            rename = Some(f.clone());
+                            ui.close();
+                        }
+                        if ui.button(tl!("Delete Folder")).on_hover_text(tl!("Its templates go back to the top level")).clicked() {
+                            delete = Some(f.clone());
+                            ui.close();
+                        }
+                    });
+                }
+            });
+            if let Some(f) = open {
+                st.open_folder = Some(f);
+            }
+            if let Some(f) = rename {
+                st.renaming = Some((f.clone(), f));
+            }
+            if let Some(f) = delete {
+                st.delete_folder(&f);
+            }
+            ui.add_space(4.0);
+        }
+        None => {}
+    }
+}
 
 /// Which scrub frame a pointer at `x` across a thumbnail shows: the first at the left edge, the last at the right.
 fn scrub_step(thumb: Rect, x: f32) -> u32 {
@@ -117,6 +199,61 @@ impl GfxTemplatesState {
         } else {
             self.favorites.push(id.to_string());
         }
+    }
+
+    /// Makes a folder named "Folder N" with the first free N, and returns its name.
+    pub fn new_folder(&mut self) -> String {
+        let name = (1..).map(|n| format!("Folder {n}")).find(|n| !self.folders.contains(n)).unwrap_or_default();
+        self.folders.push(name.clone());
+        name
+    }
+
+    /// Files a template in `folder` (`None`: back to the top level).
+    pub fn file(&mut self, id: &str, folder: Option<&str>) {
+        match folder.filter(|f| self.folders.iter().any(|x| x == f)) {
+            Some(f) => {
+                self.folder_of.insert(id.to_string(), f.to_string());
+            }
+            None => {
+                self.folder_of.remove(id);
+            }
+        }
+    }
+
+    /// Renames a folder, keeping its templates; an empty name or one already taken changes nothing.
+    pub fn rename_folder(&mut self, from: &str, to: &str) {
+        let to = to.trim();
+        if to.is_empty() || self.folders.iter().any(|f| f == to) {
+            return;
+        }
+        for f in &mut self.folders {
+            if f == from {
+                *f = to.to_string();
+            }
+        }
+        for f in self.folder_of.values_mut() {
+            if f == from {
+                *f = to.to_string();
+            }
+        }
+        if self.open_folder.as_deref() == Some(from) {
+            self.open_folder = Some(to.to_string());
+        }
+    }
+
+    /// Deletes a folder; its templates go back to the top level (no template is removed).
+    pub fn delete_folder(&mut self, name: &str) {
+        self.folders.retain(|f| f != name);
+        self.folder_of.retain(|_, f| f != name);
+        if self.open_folder.as_deref() == Some(name) {
+            self.open_folder = None;
+        }
+    }
+
+    /// Whether a template shows where the grid is: in the open folder, or at the top level when it
+    /// is filed nowhere. A search looks in every folder.
+    pub fn in_view(&self, id: &str, searching: bool) -> bool {
+        searching || self.folder_of.get(id).map(String::as_str) == self.open_folder.as_deref()
     }
 
     /// Whether a template passes the source chip and the favourites filter.
@@ -282,6 +419,12 @@ fn browse(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
         if r.clicked() {
             st.favorites_only = !st.favorites_only;
         }
+        let r = crate::widgets::accessible_name(ui.button("📁+").on_hover_text(tl!("New Folder")), "New Folder");
+        elems.push(("gfxTemplates.newFolder".into(), r.rect, "New Folder".into()));
+        if r.clicked() {
+            let name = st.new_folder();
+            st.renaming = Some((name.clone(), name));
+        }
     });
     b.add_space(4.0);
     b.horizontal(|ui| {
@@ -304,12 +447,15 @@ fn browse(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
         install = r.clicked();
     });
     b.add_space(6.0);
+    folder_bar(&mut b, st, &mut elems, &t);
     let q = st.query.trim();
+    let searching = !q.is_empty();
     let passing: Vec<&LibraryEntry> = lib
         .iter()
         .filter(|e| {
             let tt = &e.template;
-            st.admits(&tt.id, e.path.is_some())
+            st.in_view(&tt.id, searching)
+                && st.admits(&tt.id, e.path.is_some())
                 && (st.category.is_empty() || tt.category == st.category)
                 && (crate::i18n::matches_query(&tt.name, q)
                     || crate::i18n::matches_query(&tt.category, q)
@@ -330,6 +476,9 @@ fn browse(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
     let cols = if list { 1 } else { ((avail + 8.0) / (card.x + 8.0)).floor().max(1.0) as usize };
     let mut new_sel: Option<String> = None;
     let mut apply: Option<String> = None;
+    let folders = st.folders.clone();
+    let filed = st.folder_of.clone();
+    let mut refile: Option<(String, Option<String>)> = None;
     egui::ScrollArea::vertical().id_salt("gfx-browse-scroll").max_height((rect.max.y - b.cursor().min.y - 40.0).max(60.0)).auto_shrink([false, false]).show(
         &mut b,
         |ui| {
@@ -418,6 +567,20 @@ fn browse(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
                             }
                         }
                         let resp = resp.on_hover_text(crate::i18n::t(&e.template.description));
+                        resp.context_menu(|ui| {
+                            ui.label(egui::RichText::new(tl!("Move to Folder")).color(t.text_faint));
+                            let here = filed.get(&e.template.id);
+                            if ui.add_enabled(here.is_some(), egui::Button::new(tl!("Top Level"))).clicked() {
+                                refile = Some((e.template.id.clone(), None));
+                                ui.close();
+                            }
+                            for f in &folders {
+                                if ui.add_enabled(here != Some(f), egui::Button::new(format!("📁 {f}"))).clicked() {
+                                    refile = Some((e.template.id.clone(), Some(f.clone())));
+                                    ui.close();
+                                }
+                            }
+                        });
                         if resp.drag_started_by(egui::PointerButton::Primary) {
                             crate::panels::start_drag_template(ui, &e.template.id, &e.template.name);
                         }
@@ -457,6 +620,9 @@ fn browse(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
     }
     if let Some(id) = star {
         app.ui.gfx_templates.toggle_favorite(&id);
+    }
+    if let Some((id, folder)) = refile {
+        app.ui.gfx_templates.file(&id, folder.as_deref());
     }
     if let Some(id) = apply {
         app.ui.gfx_templates.selected = Some(id.clone());
@@ -992,6 +1158,28 @@ mod tests {
         assert_eq!(super::scrub_step(r, 0.0), 0);
         assert!(super::scrub_step(r, 40.0) < super::scrub_step(r, 80.0));
         assert_eq!(super::scrub_step(r, 500.0), super::SCRUB_STEPS - 1);
+    }
+
+    /// Folders hold templates out of the top level until they are opened; a search looks in all of
+    /// them; renaming keeps the templates filed and deleting a folder sends them back.
+    #[test]
+    fn folders_file_templates_and_give_them_back() {
+        let mut st = GfxTemplatesState::default();
+        let f = st.new_folder();
+        assert_eq!(st.new_folder(), "Folder 2", "names don't repeat");
+        st.file("a", Some(&f));
+        st.file("b", Some("No Such Folder"));
+        assert!(!st.in_view("a", false) && st.in_view("b", false), "a is filed away; b stays out");
+        assert!(st.in_view("a", true), "a search finds it");
+        st.open_folder = Some(f.clone());
+        assert!(st.in_view("a", false) && !st.in_view("b", false));
+        st.rename_folder(&f, "Titles");
+        assert_eq!(st.open_folder.as_deref(), Some("Titles"));
+        assert!(st.in_view("a", false), "still filed after a rename");
+        st.rename_folder("Titles", "Folder 2");
+        assert_eq!(st.open_folder.as_deref(), Some("Titles"), "a taken name changes nothing");
+        st.delete_folder("Titles");
+        assert!(st.open_folder.is_none() && st.in_view("a", false), "back at the top level");
     }
 
     /// Recently used templates lead in the order they were last used; the rest keep their order.

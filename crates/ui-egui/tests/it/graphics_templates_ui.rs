@@ -281,3 +281,31 @@ fn browse_list_view_shows_the_same_templates_as_rows() {
     let first = d.ids("gfxTemplates.item.")[0].clone();
     assert!(d.expect_rect(&first)[3] > row[3], "back to cards");
 }
+
+/// A new folder takes a typed name; a template moved into it leaves the top level and shows when
+/// the folder is opened.
+#[test]
+fn browse_folders_hold_templates() {
+    let mut d = Driver::demo("folders");
+    d.ok("ui.set", json!({"workspace": "Captions and Graphics"}));
+    d.ok("ui.menu.invoke", json!({"id": "window.panel.EssentialGraphics"}));
+    d.ok("ui.set", json!({"gfxTemplates": {"tab": "browse"}}));
+    d.frames(4);
+    let top = d.ids("gfxTemplates.item.");
+    d.ok("ui.click", json!({"id": "gfxTemplates.newFolder"}));
+    d.frames(2);
+    assert!(d.has("gfxTemplates.folderName"), "the new folder's name is ready to type");
+    d.ok("ui.key", json!({"key": "Enter"}));
+    d.frames(2);
+    assert!(d.has("gfxTemplates.folder.Folder 1"));
+    let id = top[0].trim_start_matches("gfxTemplates.item.").to_string();
+    d.harness.state_mut().ui.gfx_templates.file(&id, Some("Folder 1"));
+    d.frames(2);
+    assert_eq!(d.ids("gfxTemplates.item.").len(), top.len() - 1, "filed away");
+    d.ok("ui.click", json!({"id": "gfxTemplates.folder.Folder 1"}));
+    d.frames(2);
+    assert_eq!(d.ids("gfxTemplates.item."), vec![top[0].clone()], "the folder shows it");
+    d.ok("ui.click", json!({"id": "gfxTemplates.folderBack"}));
+    d.frames(2);
+    assert_eq!(d.ids("gfxTemplates.item.").len(), top.len() - 1);
+}
