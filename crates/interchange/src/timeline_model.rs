@@ -74,12 +74,22 @@ fn to_effect(effect: &film::EffectInstance) -> Result<shared::EffectInstance, se
         })
         .collect::<Result<_, serde_json::Error>>()?;
     // Shared OTIO emits extension fields after the shared fields; retain FilmCraft's effect-only data.
-    let ext = serde_json::json!({"masks": effect.masks, "post_fader": effect.post_fader, "essential": effect.essential, "layer": effect.layer});
+    let mut ext = serde_json::json!({"masks": effect.masks, "post_fader": effect.post_fader, "essential": effect.essential, "layer": effect.layer});
+    // keyframe ease speeds, which the shared keyframe has no field for: [out, in] per keyframe, by param
+    let speeds: serde_json::Map<String, serde_json::Value> = effect
+        .params
+        .iter()
+        .filter(|(_, p)| p.keyframes.iter().any(|k| k.out_speed != 0.0 || k.in_speed != 0.0))
+        .map(|(name, p)| (name.clone(), serde_json::json!(p.keyframes.iter().map(|k| [k.out_speed, k.in_speed]).collect::<Vec<_>>())))
+        .collect();
+    if !speeds.is_empty() {
+        ext["speeds"] = serde_json::Value::Object(speeds);
+    }
     Ok(shared::EffectInstance { effect: effect.effect.clone(), enabled: effect.enabled, params, ext: Some(serde_json::to_string(&ext)?) })
 }
 
 fn from_effect(effect: &shared::EffectInstance) -> Result<film::EffectInstance, serde_json::Error> {
-    let params: std::collections::BTreeMap<String, film::Param> = effect
+    let mut params: std::collections::BTreeMap<String, film::Param> = effect
         .params
         .iter()
         .map(|(name, param)| {
@@ -93,7 +103,7 @@ fn from_effect(effect: &shared::EffectInstance) -> Result<film::EffectInstance, 
                         interp: from_interp(k.interp),
                         out_influence: k.out_influence,
                         in_influence: k.in_influence,
-                        // the shared timeline model has no speeds: an imported ease is a plain one
+                        // set from the extension below
                         out_speed: 0.0,
                         in_speed: 0.0,
                     })
@@ -103,6 +113,7 @@ fn from_effect(effect: &shared::EffectInstance) -> Result<film::EffectInstance, 
         })
         .collect::<Result<_, serde_json::Error>>()?;
     let ext: serde_json::Value = effect.ext.as_deref().and_then(|s| serde_json::from_str(s).ok()).unwrap_or_else(|| serde_json::json!({}));
+    restore_speeds(&mut params, ext.get("speeds"));
     Ok(film::EffectInstance {
         effect: effect.effect.clone(),
         enabled: effect.enabled,
@@ -112,6 +123,23 @@ fn from_effect(effect: &shared::EffectInstance) -> Result<film::EffectInstance, 
         essential: ext.get("essential").and_then(serde_json::Value::as_bool).unwrap_or(false),
         layer: ext.get("layer").and_then(|v| serde_json::from_value(v.clone()).ok()),
     })
+}
+
+/// Puts the extension's keyframe speeds back, where a param still has one pair per keyframe (a
+/// file another tool changed keeps plain eases rather than speeds on the wrong keyframes).
+fn restore_speeds(params: &mut std::collections::BTreeMap<String, film::Param>, speeds: Option<&serde_json::Value>) {
+    let Some(speeds) = speeds.and_then(serde_json::Value::as_object) else { return };
+    for (name, pairs) in speeds {
+        let (Some(p), Some(pairs)) = (params.get_mut(name), pairs.as_array()) else { continue };
+        if pairs.len() != p.keyframes.len() {
+            continue;
+        }
+        for (k, pair) in p.keyframes.iter_mut().zip(pairs) {
+            let at = |i: usize| pair.get(i).and_then(serde_json::Value::as_f64).filter(|v| v.is_finite() && *v >= 0.0).unwrap_or(0.0);
+            k.out_speed = at(0);
+            k.in_speed = at(1);
+        }
+    }
 }
 
 fn to_marker(marker: &film::Marker) -> Result<shared::Marker, serde_json::Error> {
@@ -1194,6 +1222,8 @@ mod tests {
         let mut key = film::Keyframe::new(Tick(123), film::ParamValue::Vec2(filmcraft_geom::Vec2::new(1.0, 2.0)));
         key.interp = film::Interpolation::Bezier;
         key.out_influence = 0.6;
+        key.out_speed = 12.5;
+        key.in_speed = 3.0;
         param.keyframes.push(key);
         effect.params.insert("curve".into(), param);
         let neutral = to_effect(&effect).unwrap();
