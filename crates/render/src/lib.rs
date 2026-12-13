@@ -555,6 +555,9 @@ pub(crate) fn item_layer_ex(
     want: LayerWant<'_>,
 ) -> Option<Layer> {
     let LayerWant { tc, allow_region } = want;
+    // a graded source clip renders with that grade in front of the clip's own effects
+    let graded = project.with_source_grade(item);
+    let item: &TrackItem = &graded;
     let (w, h) = output_size(seq, opts.scale);
     // `mt`: where effects and Motion/Opacity are evaluated (differs from the shown frame's media
     // time inside a frame hold without Hold Filters).

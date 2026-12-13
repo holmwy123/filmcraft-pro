@@ -1695,7 +1695,7 @@ pub(crate) fn run(app: &mut FilmcraftApp, ctx: &egui::Context, actions: Vec<(Str
     let begun = ctx.data(|d| d.get_temp::<Option<f64>>(key)).flatten();
     let mut wrote = false;
     for (cmd, mut p) in actions {
-        if cmd == "effects.setParam" && down {
+        if (cmd == "effects.setParam" || cmd == "source.grade.set") && down {
             if p.get("merge").is_none() {
                 p["merge"] = json!(true);
             }

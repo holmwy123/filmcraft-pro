@@ -524,6 +524,8 @@ struct Scene<'a> {
 /// Graphic or nested sequence can have an image without contributing any planned layers.
 /// `blend` overrides the clip's mode when drawing it in isolation for a transition.
 fn push_item(sc: Scene, item: &TrackItem, extra_opacity: f32, blend: Option<Blend>, out: &mut PlanStack) -> bool {
+    let graded = sc.project.with_source_grade(item);
+    let item: &TrackItem = &graded;
     let Scene { project, seq, t, opts, caps, sources, nest } = sc;
     if out.exhausted {
         return false;

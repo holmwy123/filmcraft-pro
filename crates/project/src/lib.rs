@@ -267,7 +267,17 @@ impl Project {
         let created = id.0;
         self.items.insert(
             id,
-            ProjectItem { id, name: name.into(), label, custom_label_color: None, kind, metadata: BTreeMap::new(), created, split: SplitMarks::default() },
+            ProjectItem {
+                id,
+                name: name.into(),
+                label,
+                custom_label_color: None,
+                kind,
+                metadata: BTreeMap::new(),
+                created,
+                split: SplitMarks::default(),
+                effects: Vec::new(),
+            },
         );
         if let Some(b) = bin.and_then(|b| self.root.find_bin_mut(b)) {
             b.children.push(BinEntry::Item(id));
@@ -322,6 +332,20 @@ impl Project {
 
     pub fn item(&self, id: ItemId) -> Option<&ProjectItem> {
         self.items.get(&id)
+    }
+    /// A clip as it renders: its source's grade (see [`ProjectItem::effects`]) in front of its own
+    /// effects. Borrowed unchanged when the source has none.
+    pub fn with_source_grade<'a>(&self, item: &'a TrackItem) -> std::borrow::Cow<'a, TrackItem> {
+        match self.item(item.item).filter(|pi| pi.takes_source_grade() && pi.effects.iter().any(|e| e.enabled)) {
+            Some(pi) => {
+                let mut it = item.clone();
+                let mut fx: Vec<EffectInstance> = pi.effects.iter().filter(|e| e.enabled).cloned().collect();
+                fx.append(&mut it.effects);
+                it.effects = fx;
+                std::borrow::Cow::Owned(it)
+            }
+            None => std::borrow::Cow::Borrowed(item),
+        }
     }
     pub fn item_mut(&mut self, id: ItemId) -> Option<&mut ProjectItem> {
         self.items.get_mut(&id)

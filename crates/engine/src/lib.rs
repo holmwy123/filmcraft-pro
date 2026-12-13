@@ -1593,6 +1593,8 @@ mod shortcuts_tests;
 #[cfg(test)]
 mod slip_tests;
 #[cfg(test)]
+mod source_grade_tests;
+#[cfg(test)]
 mod split_edit_ripple_trim_tests;
 #[cfg(test)]
 mod still_migration_tests;

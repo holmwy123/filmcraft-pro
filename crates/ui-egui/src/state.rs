@@ -656,6 +656,9 @@ pub struct UiState {
     /// `panels::graphics_templates`.
     #[serde(default)]
     pub gfx_templates: crate::panels::graphics_templates::GfxTemplatesState,
+    /// The colour panel grades the selected clip's source (every use of it) instead of the clip.
+    #[serde(default)]
+    pub grade_source: bool,
     /// Video Scopes, Timecode, Events, Progress and Reference Monitor settings. See
     /// `panels::panel_state`.
     #[serde(default)]
@@ -1123,6 +1126,7 @@ impl Default for UiState {
             clip_dialog: None,
             extras: Default::default(),
             gfx_templates: Default::default(),
+            grade_source: false,
             panels: Default::default(),
             keys: Default::default(),
             project_panel: Default::default(),

@@ -168,6 +168,17 @@ pub struct ProjectItem {
     /// item's In/Out for one channel (J- and L-cuts).
     #[serde(default, skip_serializing_if = "SplitMarks::is_empty")]
     pub split: SplitMarks,
+    /// The source clip's own grade (Color Grading graded on the Source chip): applied to every use
+    /// of this item in every sequence, before that use's own effects. Static values (no keyframes).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub effects: Vec<crate::EffectInstance>,
+}
+
+impl ProjectItem {
+    /// Whether this item's picture can carry a source grade: media and subclips.
+    pub fn takes_source_grade(&self) -> bool {
+        matches!(self.kind, ItemKind::Media(_) | ItemKind::Subclip { .. })
+    }
 }
 
 impl ItemKind {

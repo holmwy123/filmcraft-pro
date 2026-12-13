@@ -587,7 +587,14 @@ fn to_project(project: &film::Project, root: film::ItemId) -> Result<shared::Pro
                 label: shared::Label::from_name(item.label.name()).unwrap_or(shared::Label::Iris),
                 kind,
                 metadata: item.metadata.clone(),
-                ext: Some(ext.to_string()),
+                ext: Some({
+                    let mut ext = ext;
+                    // a source grade rides in the extension too
+                    if !item.effects.is_empty() {
+                        ext["source_effects"] = serde_json::json!(item.effects);
+                    }
+                    ext.to_string()
+                }),
             },
         );
     }
@@ -623,9 +630,11 @@ fn from_project(project: &shared::Project) -> Result<film::Project, serde_json::
             metadata: item.metadata.clone(),
             created: 0,
             split: Default::default(),
+            effects: Vec::new(),
         };
         if let Some(meta) = legacy_or_ext(&item.ext) {
             out_item.custom_label_color = meta.get("custom_label_color").and_then(|v| serde_json::from_value(v.clone()).ok());
+            out_item.effects = meta.get("source_effects").and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default();
         }
         out.items.insert(out_item.id, out_item);
     }

@@ -38,11 +38,16 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
     let mut bui = ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink2(vec2(12.0, 6.0))).id_salt("lumetri2"));
     // A clip starts with no color grading, yet the panel shows every adjustment at its default: the
     // first change adds the effect (see `ensure_effect`), so there is no button to press first.
-    let found = it.effects.iter().position(|e| e.effect == "lumetri");
-    let Some(e) = found.map(|i| it.effects[i].clone()).or_else(|| filmcraft_project::find_effect("lumetri").map(|d| d.instance())) else {
+    // Source: the panel grades the clip's source item, so every use of it changes at once
+    let can_source = app.session.project.item(it.item).is_some_and(filmcraft_project::ProjectItem::takes_source_grade);
+    let source = app.ui.grade_source && can_source;
+    let effects: Vec<EffectInstance> =
+        if source { app.session.project.item(it.item).map(|p| p.effects.clone()).unwrap_or_default() } else { it.effects.clone() };
+    let found = effects.iter().position(|e| e.effect == "lumetri");
+    let Some(e) = found.map(|i| effects[i].clone()).or_else(|| filmcraft_project::find_effect("lumetri").map(|d| d.instance())) else {
         return;
     };
-    let idx = found.unwrap_or(it.effects.len());
+    let idx = found.unwrap_or(effects.len());
     // HDR mode: the sequence's working space is Rec. 2100 PQ or HLG
     let hdr = app.session.active_sequence().is_some_and(|q| q.settings.color.working.is_hdr());
     let mut auto_rows: Vec<(String, Rect, &'static str)> = Vec::new();
@@ -55,25 +60,38 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let fx = ui.add(egui::Button::new(egui::RichText::new("fx").italics().color(if e.enabled { t.text } else { t.text_faint })).frame(false));
             if fx.clicked() && found.is_some() {
-                let _ = app.session.execute("effects.toggleEnabled", json!({"clip": clip.0, "index": idx}));
+                let _ = if source {
+                    app.session.execute("source.grade.enable", json!({"item": it.item.0}))
+                } else {
+                    app.session.execute("effects.toggleEnabled", json!({"clip": clip.0, "index": idx}))
+                };
             }
             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                // what is graded: this clip in the sequence; grading the source clip (every use of
-                // it at once) is not supported yet, so that chip is shown greyed and says so
+                // what is graded: the clip's source (every use of it at once) or this clip in the sequence;
                 // each chip gets half the row, so a long clip name is cut short instead of widening the panel
                 let half = vec2(((ui.available_width() - 6.0) / 2.0).max(30.0), ui.spacing().interact_size.y);
-                let source = ui
+                let src_name = app.session.project.item(it.item).map_or_else(|| it.name.clone(), |p| p.name.clone());
+                let r = ui
                     .allocate_ui(half, |ui| {
-                        ui.add_enabled(false, egui::Button::selectable(false, egui::RichText::new(tlf!("Source · {name}", name = it.name))).truncate())
+                        ui.add_enabled(can_source, egui::Button::selectable(source, egui::RichText::new(tlf!("Source · {name}", name = src_name))).truncate())
                     })
                     .inner
-                    .on_disabled_hover_text(tl!("Grading the source clip, so every use of it changes at once, is not supported yet"));
-                auto_rows.push(("lumetri.target.source".into(), source.rect, "Source"));
-                let inst = ui
-                    .allocate_ui(half, |ui| ui.add(egui::Button::selectable(true, egui::RichText::new(tlf!("Sequence · {name}", name = it.name))).truncate()))
+                    .on_hover_text(tl!("Grade the source clip: every use of it, in every sequence, changes at once"))
+                    .on_disabled_hover_text(tl!("Only media clips have a source to grade"));
+                auto_rows.push(("lumetri.target.source".into(), r.rect, "Source"));
+                if r.clicked() {
+                    app.ui.grade_source = true;
+                }
+                let r = ui
+                    .allocate_ui(half, |ui| {
+                        ui.add(egui::Button::selectable(!source, egui::RichText::new(tlf!("Sequence · {name}", name = it.name))).truncate())
+                    })
                     .inner;
-                let inst = inst.on_hover_text(tl!("Grading this clip in the sequence"));
-                auto_rows.push(("lumetri.target.sequence".into(), inst.rect, "Sequence"));
+                let r = r.on_hover_text(tl!("Grade this clip in the sequence only"));
+                auto_rows.push(("lumetri.target.sequence".into(), r.rect, "Sequence"));
+                if r.clicked() {
+                    app.ui.grade_source = false;
+                }
             });
         });
     });
@@ -86,6 +104,10 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
             auto_controls(ui, app, (&e, mt, clip, idx), &mut actions, &mut auto_rows);
             if fold(ui, app, &t, tl!("Color"), "color") {
                 ui.horizontal(|ui| {
+                    // the monitor's pickers work on a clip in the sequence
+                    if source {
+                        ui.disable();
+                    }
                     let target = crate::state::Eyedropper { clip: clip.0, effect: idx, param: super::lumetri_auto::WHITE_BALANCE_PICK.into(), mask: None };
                     let armed = app.ui.eyedropper.as_ref() == Some(&target);
                     let r = crate::icons::button(
@@ -215,6 +237,9 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
                         if r.changed() {
                             set(&mut actions, &flag, json!(on));
                         }
+                        if source {
+                            ui.disable();
+                        }
                         let target =
                             crate::state::Eyedropper { clip: clip.0, effect: idx, param: format!("{}{id}", super::lumetri_auto::CURVE_PICK), mask: None };
                         let armed = app.ui.eyedropper.as_ref() == Some(&target);
@@ -237,7 +262,9 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
             }
         }
         if open_section(ui, app, &e, "Color Wheels & Match", "wheels_on", "wheels", &mut sections) {
-            match_controls(ui, app, &mut lut_actions);
+            ui.add_enabled_ui(!source, |ui| match_controls(ui, app, &mut lut_actions))
+                .response
+                .on_disabled_hover_text(tl!("Colour Match works on a clip in the sequence"));
             ui.add_space(6.0);
             let w = ((ui.available_width() - 24.0) / 3.0).min(120.0);
             // centred row; the midtones wheel sits higher than its neighbours, labels underneath
@@ -318,6 +345,10 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
             app.auto.add(&id, r, label);
         }
     }
+    if source {
+        source_dispatch(app, ui.ctx(), it.item, &e, (actions, sections, lut_actions));
+        return;
+    }
     // The first change to an ungraded clip adds the effect, then lands on it.
     let changed = !actions.is_empty() || !sections.is_empty() || lut_actions.iter().any(|(cmd, p)| *cmd != "view.display" && p.get("browse").is_none());
     if found.is_none() && changed {
@@ -357,6 +388,50 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
             app.ui.status = err.to_string();
         }
     }
+}
+
+/// The panel's edits in Source mode, sent to the source item's grade: values as `source.grade.set`
+/// (a drag is one undo step), section switches as their `*_on` values, LUT picks as the LUT values.
+fn source_dispatch(
+    app: &mut FilmcraftApp,
+    ctx: &egui::Context,
+    item: filmcraft_project::ItemId,
+    e: &EffectInstance,
+    (actions, sections, luts): (Actions, Vec<&'static str>, Vec<(&'static str, Value)>),
+) {
+    let set = |param: &str, value: Value| json!({"item": item.0, "param": param, "value": value});
+    let mut cmds: Vec<(String, Value)> =
+        actions.into_iter().filter_map(|a| Some(("source.grade.set".to_string(), set(a["param"].as_str()?, a["value"].clone())))).collect();
+    for sec in sections {
+        let param = format!("{sec}_on");
+        let on = e.param(&param).and_then(|p| p.value.as_bool()).unwrap_or(true);
+        cmds.push(("source.grade.set".into(), set(&param, json!(!on))));
+    }
+    for (cmd, p) in luts {
+        let param = if cmd == "lumetri.setInputLut" {
+            "input_lut"
+        } else if cmd == "lumetri.setLook" {
+            "look_lut"
+        } else {
+            continue;
+        };
+        if p.get("browse").is_some() {
+            let param = param.to_string();
+            app.pick_ui(FileDialog::open_file(tl!("LUT"), &["cube", "3dl"]), move |app, paths| {
+                let Some(path) = paths.into_iter().next() else { return };
+                let r = app.session.execute("lut.import", json!({"path": path})).and_then(|r| {
+                    let lut = r["ref"].as_str().unwrap_or_default().to_string();
+                    app.session.execute("source.grade.set", json!({"item": item.0, "param": param, "value": lut}))
+                });
+                if let Err(err) = r {
+                    app.ui.status = err.to_string();
+                }
+            });
+            continue;
+        }
+        cmds.push(("source.grade.set".into(), set(param, p["lut"].clone())));
+    }
+    crate::panels::effect_controls::run(app, ctx, cmds);
 }
 
 /// Add the Color Grading effect to `clip` and give its index, so the first adjustment of an ungraded

@@ -74,6 +74,16 @@ pub(crate) fn commands() -> Vec<CommandSpec> {
         ),
         query("lumetri.exportCube", "Export .cube…", r#"{"clip":id?,"path":str,"size":n=33}"#, export_cube),
         spec(
+            "source.grade.set",
+            "Set Source Grade",
+            &[],
+            r#"{"item":id,"param":str (a Color Grading parameter),"value":num|bool|str|[[x,y]],"merge":bool?,"begin":bool?}"#,
+            always,
+            set_source_grade,
+        ),
+        spec("source.grade.enable", "Turn Source Grade On or Off", &[], r#"{"item":id,"on":bool?}"#, always, enable_source_grade),
+        spec("source.grade.reset", "Remove Source Grade", &[], r#"{"item":id}"#, always, reset_source_grade),
+        spec(
             "lumetri.setSection",
             "Toggle Color Grading Section",
             &[],
@@ -253,6 +263,82 @@ fn set_lut(s: &mut Session, p: &Value, param: &str) -> Result<Value> {
     let (clip, idx) = lumetri_clip(s, p, cmd)?;
     set_lumetri_param(s, clip, idx, param, ParamValue::Text(r.clone()), if param == "input_lut" { "Input LUT" } else { "Creative Look" })?;
     Ok(json!({"clip": clip.0, "lut": r, "name": filmcraft_render::luts::label(Some(&s.project), &r)}))
+}
+
+/// The source item `p["item"]` names, if it can carry a source grade.
+fn grade_source(s: &Session, p: &Value, cmd: &str) -> Result<ItemId> {
+    let id = item_p(p, "item").ok_or_else(|| bad(cmd, "need `item`"))?;
+    let pi = s.project.item(id).ok_or_else(|| bad(cmd, format!("no item {}", id.0)))?;
+    if !pi.takes_source_grade() {
+        return Err(bad(cmd, "only media and subclips can carry a source grade"));
+    }
+    Ok(id)
+}
+
+/// The item's source Color Grading instance, added (with defaults) when it has none.
+fn source_lumetri(pi: &mut filmcraft_project::ProjectItem) -> Option<&mut filmcraft_project::EffectInstance> {
+    if !pi.effects.iter().any(|e| e.effect == "lumetri") {
+        pi.effects.push(filmcraft_project::find_effect("lumetri")?.instance());
+    }
+    pi.effects.iter_mut().find(|e| e.effect == "lumetri")
+}
+
+/// Grades a source clip: every use of it in every sequence changes at once (static values).
+fn set_source_grade(s: &mut Session, p: &Value) -> Result<Value> {
+    const CMD: &str = "source.grade.set";
+    let id = grade_source(s, p, CMD)?;
+    let pid = str_p(p, "param").ok_or_else(|| bad(CMD, "need `param`"))?.to_string();
+    let val = p.get("value").cloned().ok_or_else(|| bad(CMD, "need `value`"))?;
+    let def = filmcraft_project::find_effect("lumetri").and_then(|d| d.param(&pid)).ok_or_else(|| bad(CMD, format!("no Color Grading parameter `{pid}`")))?;
+    let v = crate::commands::json_to_param(&def.default, &val).ok_or_else(|| bad(CMD, "value has the wrong type"))?;
+    if let (filmcraft_project::ParamKind::Float { min, max, .. }, ParamValue::Float(x)) = (&def.kind, &v)
+        && !(*min..=*max).contains(x)
+    {
+        return Err(bad(CMD, format!("`{pid}` must be between {min} and {max}, got {x}")));
+    }
+    if bool_p(p, "begin").unwrap_or(false) {
+        s.history.merge_key = None;
+    }
+    let default = def.default.clone();
+    let write = |pr: &mut filmcraft_project::Project, _: &mut crate::EditorState| -> Result<()> {
+        let e = pr.item_mut(id).and_then(source_lumetri).ok_or_else(|| bad(CMD, "no Color Grading effect"))?;
+        e.params.entry(pid.clone()).or_insert_with(|| filmcraft_project::Param::new(default)).value = v.clone();
+        Ok(())
+    };
+    if bool_p(p, "merge").unwrap_or(false) {
+        s.edit_merged("Change Source Grade", &format!("sourceGrade:{}:{pid}", id.0), write)?;
+    } else {
+        s.edit("Change Source Grade", write)?;
+    }
+    Ok(json!({"item": id.0, "param": pid, "value": crate::commands::param_value_to_json(&v)}))
+}
+
+fn enable_source_grade(s: &mut Session, p: &Value) -> Result<Value> {
+    const CMD: &str = "source.grade.enable";
+    let id = grade_source(s, p, CMD)?;
+    let cur = s.project.item(id).and_then(|pi| pi.effects.iter().find(|e| e.effect == "lumetri")).is_none_or(|e| e.enabled);
+    let on = bool_p(p, "on").unwrap_or(!cur);
+    s.edit("Source Grade On/Off", |pr, _| {
+        let e = pr.item_mut(id).and_then(source_lumetri).ok_or_else(|| bad(CMD, "no Color Grading effect"))?;
+        e.enabled = on;
+        Ok(())
+    })?;
+    Ok(json!({"item": id.0, "on": on}))
+}
+
+fn reset_source_grade(s: &mut Session, p: &Value) -> Result<Value> {
+    const CMD: &str = "source.grade.reset";
+    let id = grade_source(s, p, CMD)?;
+    if s.project.item(id).is_some_and(|pi| pi.effects.is_empty()) {
+        return Ok(json!({"item": id.0, "removed": false}));
+    }
+    s.edit("Remove Source Grade", |pr, _| {
+        if let Some(pi) = pr.item_mut(id) {
+            pi.effects.retain(|e| e.effect != "lumetri");
+        }
+        Ok(())
+    })?;
+    Ok(json!({"item": id.0, "removed": true}))
 }
 
 fn set_section(s: &mut Session, p: &Value) -> Result<Value> {

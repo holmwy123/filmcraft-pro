@@ -708,18 +708,38 @@ fn a_secondary_curve_has_its_own_tick_and_picker() {
     assert!(d.app().ui.eyedropper.is_some(), "the picker is armed for the monitor");
 }
 
-/// The panel says what it grades: this clip in the sequence. The Source chip is there but greyed,
-/// as grading the source clip is not supported, and clicking it changes nothing.
+/// The header chooses what is graded. On Source, a drag of Exposure grades the clip's source item
+/// (every use of it), the clip itself gaining no effect, as one undo step; Sequence goes back to
+/// grading the clip.
 #[test]
-fn the_grading_header_names_the_sequence_clip_and_greys_the_source() {
+fn the_source_chip_grades_the_source_clip() {
     let mut d = Driver::demo();
     d.ok("ui.set", json!({"workspace": "Color"}));
     d.frames(3);
-    select_first_clip(&mut d);
-    d.frames(3);
-    assert!(d.has("lumetri.target.sequence") && d.has("lumetri.target.source"));
-    let before = d.app().session.project.clone();
+    let clip = select_first_clip(&mut d);
+    d.ok("ui.set", json!({"focused": "LumetriColor"}));
+    d.frames(4);
+    let item = {
+        let q = d.app().session.active_sequence().unwrap().clone();
+        q.find_item(filmcraft_project::ClipId(clip)).unwrap().1.item
+    };
     d.click("lumetri.target.source");
-    d.frames(2);
-    assert_eq!(d.app().session.project, before, "nothing changes");
+    d.frames(3);
+    let undo = d.app().session.history.undo.len();
+    let r = d.element("lumetri.param.exposure").unwrap_or_else(|| panic!("{:?}", d.ids("lumetri.")));
+    let width = f64::from(r[2]) - 112.0 - 58.0;
+    let (x, y) = (f64::from(r[0]) + 112.0 + width / 2.0, f64::from(r[1] + r[3] / 2.0));
+    d.ok("ui.drag", json!({"from": {"x": x, "y": y}, "to": {"x": x + 40.0, "y": y}, "steps": 8}));
+    d.frames(3);
+    let source_fx = d.app().session.project.item(item).unwrap().effects.clone();
+    assert!(source_fx.iter().any(|e| e.effect == "lumetri"), "the source is graded");
+    let own = {
+        let q = d.app().session.active_sequence().unwrap().clone();
+        q.find_item(filmcraft_project::ClipId(clip)).unwrap().1.effects.iter().any(|e| e.effect == "lumetri")
+    };
+    assert!(!own, "the clip itself gains no grade");
+    assert_eq!(d.app().session.history.undo.len(), undo + 1, "one drag, one undo step");
+    d.click("lumetri.target.sequence");
+    d.frames(3);
+    assert!(!d.app().ui.grade_source);
 }

@@ -670,6 +670,7 @@ fn preview_item(
                     metadata: Default::default(),
                     created: 0,
                     split: Default::default(),
+                    effects: Vec::new(),
                 },
             );
             c.preview = Arc::new(p);

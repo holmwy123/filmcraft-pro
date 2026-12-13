@@ -322,6 +322,10 @@ fn hash_source(h: &mut Fnv128, project: &Project, id: ItemId, kind: TrackKind, d
         h.json(&"missing");
         return;
     };
+    // a source grade changes every use of the source
+    if kind == TrackKind::Video && !pi.effects.is_empty() {
+        h.json(&("source grade", &pi.effects));
+    }
     if depth > 8 {
         h.json(&"deep");
         return;
