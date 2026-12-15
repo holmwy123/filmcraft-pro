@@ -3,8 +3,12 @@
 //! The Windows workflow publishes each build as a release tagged `build-<n>` with a zip of the
 //! app and its SHA-256. A build knows its own number (`FILMCRAFT_BUILD_NUMBER`, set by that
 //! workflow); [`latest`] asks GitHub for the highest number, [`download`] fetches and verifies the
-//! zip, and [`install_and_restart`] hands the swap to a small PowerShell script that waits for the
-//! app to close, copies the new files over the old ones and starts the app again.
+//! zip, and [`install_and_restart`] checks the zip's hash, puts its files in place from inside the
+//! running app and starts the new build. Windows lets a running program's files be renamed though
+//! not overwritten, so each old file is renamed to `*.old` first and the new one moved in; on any
+//! failure every file is put back. The `*.old` files go at the next start ([`clean_old`]).
+//! (An earlier version handed the swap to a hidden PowerShell script after the app closed; when
+//! that script was stopped, nothing said so and the update never happened.)
 //!
 //! A public repository needs no sign-in. A private one needs a token: `FILMCRAFT_UPDATE_TOKEN`
 //! or `GITHUB_TOKEN`, else whatever `gh auth token` prints (the GitHub CLI signed in once). It is
@@ -178,34 +182,130 @@ pub fn download(cfg: &Config, token: Option<&str>, rel: &Release, dir: &Path, pr
     Ok(dest)
 }
 
-/// The PowerShell script that swaps the app: waits for `pid` to end, checks the zip's hash,
-/// unpacks it, copies every file over `install_dir` and starts `exe` again. Its own text is
-/// returned so it can be tested; [`install_and_restart`] runs it.
-pub fn swap_script(zip: &Path, sha256: Option<&str>, install_dir: &Path, exe: &Path, pid: u32) -> String {
-    let q = |p: &Path| p.display().to_string().replace('\'', "''");
-    let check = sha256.map_or_else(String::new, |h| format!("if ((Get-FileHash -Algorithm SHA256 -LiteralPath $zip).Hash.ToLower() -ne '{h}') {{ throw 'The downloaded update does not match its published hash.' }}\n"));
-    format!(
-        "$ErrorActionPreference = 'Stop'\n$zip = '{zip}'\n$dir = '{dir}'\n$exe = '{exe}'\n\
-         try {{ Wait-Process -Id {pid} -Timeout 120 -ErrorAction SilentlyContinue }} catch {{}}\n\
-         {check}$tmp = Join-Path ([IO.Path]::GetTempPath()) ('app-update-' + [guid]::NewGuid().ToString('N'))\n\
-         Expand-Archive -LiteralPath $zip -DestinationPath $tmp -Force\n\
-         $new = Get-ChildItem -LiteralPath $tmp -Recurse -File -Filter '*.exe' | Select-Object -First 1\n\
-         if (-not $new) {{ throw 'The update has no program in it.' }}\n\
-         $src = $new.DirectoryName\n\
-         for ($i = 0; $i -lt 30; $i++) {{ try {{ Copy-Item -Path (Join-Path $src '*') -Destination $dir -Recurse -Force; break }} catch {{ if ($i -eq 29) {{ throw }}; Start-Sleep -Seconds 1 }} }}\n\
-         Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue\n\
-         Remove-Item -LiteralPath $zip -Force -ErrorAction SilentlyContinue\n\
-         Start-Process -FilePath $exe\n",
-        zip = q(zip),
-        dir = q(install_dir),
-        exe = q(exe),
-        pid = pid,
-        check = check,
-    )
+/// Checks a downloaded zip against its published SHA-256 (lowercase hex); none published, no check.
+pub fn verify(zip: &Path, sha256: Option<&str>) -> Result<(), String> {
+    use sha2::Digest;
+    let Some(want) = sha256 else { return Ok(()) };
+    let mut f = std::fs::File::open(zip).map_err(|e| format!("{}: {e}", zip.display()))?;
+    let mut h = sha2::Sha256::new();
+    std::io::copy(&mut f, &mut h).map_err(|e| format!("{}: {e}", zip.display()))?;
+    let got: String = h.finalize().iter().map(|b| format!("{b:02x}")).collect();
+    if got.eq_ignore_ascii_case(want) { Ok(()) } else { Err("The downloaded update does not match its published hash.".into()) }
 }
 
-/// Starts the swap script detached. The caller must then close the app (the script waits for
-/// it); the new build starts by itself. Windows only.
+/// The name an old file is moved aside to: `<name>.old`, or `<name>.<n>.old` when an earlier one
+/// is still there and cannot be removed (a program from the last update that is still running).
+fn old_name(target: &Path) -> PathBuf {
+    let name = target.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let first = target.with_file_name(format!("{name}.old"));
+    if !first.exists() || std::fs::remove_file(&first).is_ok() {
+        return first;
+    }
+    (1..1000).map(|n| target.with_file_name(format!("{name}.{n}.old"))).find(|p| !p.exists()).unwrap_or(first)
+}
+
+/// Puts back what [`install_files`] had moved, newest first.
+fn roll_back(moved: &[(PathBuf, Option<PathBuf>)]) {
+    for (target, old) in moved.iter().rev() {
+        let _ = std::fs::remove_file(target);
+        if let Some(old) = old {
+            let _ = std::fs::rename(old, target);
+        }
+    }
+}
+
+/// Unpacks the files of `zip` that sit beside its `exe_name` (the program) and puts them over
+/// `install_dir`, each old file renamed to `*.old` first. Either every file is new afterwards or,
+/// on an error, every file is as it was. Returns how many files were put in place.
+pub fn install_files(zip: &Path, install_dir: &Path, exe_name: &str) -> Result<usize, String> {
+    let io = |what: &Path, e: std::io::Error| format!("{}: {e}", what.display());
+    let file = std::fs::File::open(zip).map_err(|e| io(zip, e))?;
+    let mut ar = zip::ZipArchive::new(file).map_err(|e| format!("{}: {e}", zip.display()))?;
+    // the folder in the zip that holds the program
+    let mut root = None;
+    for i in 0..ar.len() {
+        let entry = ar.by_index(i).map_err(|e| e.to_string())?;
+        if let Some(p) = entry.enclosed_name()
+            && p.file_name().is_some_and(|n| n.eq_ignore_ascii_case(exe_name))
+        {
+            root = Some(p.parent().map(Path::to_path_buf).unwrap_or_default());
+            break;
+        }
+    }
+    let root = root.ok_or_else(|| format!("The update has no {exe_name} in it."))?;
+    // unpack beside the install (same drive, so the moves below are renames)
+    let staging = install_dir.join(".update-staging");
+    let _ = std::fs::remove_dir_all(&staging);
+    let mut files = Vec::new();
+    for i in 0..ar.len() {
+        let mut entry = ar.by_index(i).map_err(|e| e.to_string())?;
+        let Some(rel) = entry.enclosed_name().and_then(|p| p.strip_prefix(&root).ok().map(Path::to_path_buf)) else { continue };
+        if entry.is_dir() || rel.as_os_str().is_empty() {
+            continue;
+        }
+        let out = staging.join(&rel);
+        if let Some(parent) = out.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| io(parent, e))?;
+        }
+        let mut f = std::fs::File::create(&out).map_err(|e| io(&out, e))?;
+        std::io::copy(&mut entry, &mut f).map_err(|e| io(&out, e))?;
+        files.push(rel);
+    }
+    let mut moved: Vec<(PathBuf, Option<PathBuf>)> = Vec::new();
+    for rel in &files {
+        let target = install_dir.join(rel);
+        let step = (|| -> Result<Option<PathBuf>, String> {
+            if let Some(parent) = target.parent() {
+                std::fs::create_dir_all(parent).map_err(|e| io(parent, e))?;
+            }
+            let old = if target.exists() {
+                let old = old_name(&target);
+                std::fs::rename(&target, &old).map_err(|e| io(&target, e))?;
+                Some(old)
+            } else {
+                None
+            };
+            if let Err(e) = std::fs::rename(staging.join(rel), &target) {
+                if let Some(old) = &old {
+                    let _ = std::fs::rename(old, &target);
+                }
+                return Err(io(&target, e));
+            }
+            Ok(old)
+        })();
+        match step {
+            Ok(old) => moved.push((target, old)),
+            Err(e) => {
+                roll_back(&moved);
+                let _ = std::fs::remove_dir_all(&staging);
+                return Err(e);
+            }
+        }
+    }
+    let _ = std::fs::remove_dir_all(&staging);
+    Ok(files.len())
+}
+
+/// Removes the `*.old` files an update left in `install_dir` (best effort: one still in use stays
+/// for the next start), and a staging folder an interrupted update left.
+pub fn clean_old(install_dir: &Path) {
+    let _ = std::fs::remove_dir_all(install_dir.join(".update-staging"));
+    let mut dirs = vec![install_dir.to_path_buf()];
+    while let Some(dir) = dirs.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+        for e in entries.flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                dirs.push(p);
+            } else if p.extension().is_some_and(|x| x == "old") {
+                let _ = std::fs::remove_file(&p);
+            }
+        }
+    }
+}
+
+/// Checks the zip, puts the new build's files in place and starts it. The caller then closes the
+/// app. Windows only (other systems get an error and nothing changes).
 pub fn install_and_restart(zip: &Path, sha256: Option<&str>, exe: &Path) -> Result<(), String> {
     #[cfg(not(windows))]
     {
@@ -214,15 +314,16 @@ pub fn install_and_restart(zip: &Path, sha256: Option<&str>, exe: &Path) -> Resu
     }
     #[cfg(windows)]
     {
+        verify(zip, sha256)?;
         let dir = exe.parent().ok_or("the program has no folder")?;
-        let script = swap_script(zip, sha256, dir, exe, std::process::id());
-        let path = zip.with_extension("ps1");
-        std::fs::write(&path, script).map_err(|e| format!("{}: {e}", path.display()))?;
-        let mut cmd = std::process::Command::new("powershell");
-        cmd.args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File"]).arg(&path);
-        // Detached from this process and without a console window.
-        std::os::windows::process::CommandExt::creation_flags(&mut cmd, 0x0000_0008 | 0x0800_0000);
-        cmd.spawn().map(|_| ()).map_err(|e| e.to_string())
+        let name = exe.file_name().and_then(|n| n.to_str()).ok_or("the program has no name")?;
+        install_files(zip, dir, name)?;
+        let _ = std::fs::remove_file(zip);
+        std::process::Command::new(exe)
+            .current_dir(dir)
+            .spawn()
+            .map(|_| ())
+            .map_err(|e| format!("The update is installed, but the new build did not start: {e}"))
     }
 }
 
@@ -270,16 +371,81 @@ mod tests {
         assert_eq!(latest(&cfg, None).unwrap(), None);
     }
 
+    fn zip_of(files: &[(&str, &str)]) -> Vec<u8> {
+        let mut w = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        for (name, body) in files {
+            w.start_file(*name, zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored)).unwrap();
+            w.write_all(body.as_bytes()).unwrap();
+        }
+        w.finish().unwrap().into_inner()
+    }
+
+    fn scratch(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("selfupdate-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    fn read(p: &Path) -> String {
+        std::fs::read_to_string(p).unwrap()
+    }
+
+    /// The new build's files replace the old ones, which wait beside them as `*.old` until the next
+    /// start clears them; a file only the old build had stays.
     #[test]
-    fn the_swap_script_waits_checks_copies_and_restarts_in_that_order() {
-        let s = swap_script(Path::new("C:/u/it's.zip"), Some(&"cd".repeat(32)), Path::new("C:/Apps/p"), Path::new("C:/Apps/p/filmcraft.exe"), 42);
-        let at = |needle: &str| s.find(needle).unwrap_or_else(|| panic!("{needle} missing in {s}"));
-        assert!(
-            at("Wait-Process -Id 42") < at("Get-FileHash")
-                && at("Get-FileHash") < at("Expand-Archive")
-                && at("Expand-Archive") < at("Copy-Item")
-                && at("Copy-Item") < at("Start-Process")
-        );
-        assert!(s.contains("it''s.zip"), "single quotes are doubled: {s}");
+    fn an_update_puts_the_new_files_in_place() {
+        let d = scratch("ok");
+        let app = d.join("app");
+        std::fs::create_dir_all(&app).unwrap();
+        std::fs::write(app.join("filmcraft.exe"), "old").unwrap();
+        std::fs::write(app.join("keep.txt"), "mine").unwrap();
+        let zip = d.join("u.zip");
+        std::fs::write(&zip, zip_of(&[("filmcraft.exe", "new"), ("filmcraft-cli.exe", "cli"), ("docs/NOTICE", "n")])).unwrap();
+        assert_eq!(install_files(&zip, &app, "filmcraft.exe").unwrap(), 3);
+        assert_eq!(read(&app.join("filmcraft.exe")), "new");
+        assert_eq!(read(&app.join("docs/NOTICE")), "n");
+        assert_eq!(read(&app.join("keep.txt")), "mine");
+        assert_eq!(read(&app.join("filmcraft.exe.old")), "old");
+        clean_old(&app);
+        assert!(!app.join("filmcraft.exe.old").exists() && !app.join(".update-staging").exists());
+        // a zip with the program in a folder of its own works the same
+        std::fs::write(&zip, zip_of(&[("dist/filmcraft.exe", "newer")])).unwrap();
+        install_files(&zip, &app, "filmcraft.exe").unwrap();
+        assert_eq!(read(&app.join("filmcraft.exe")), "newer");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// A zip without the program, or one whose files cannot all be put in place, leaves every
+    /// file as it was.
+    #[test]
+    fn a_failed_update_changes_nothing() {
+        let d = scratch("fail");
+        let app = d.join("app");
+        std::fs::create_dir_all(&app).unwrap();
+        std::fs::write(app.join("filmcraft.exe"), "old").unwrap();
+        std::fs::write(app.join("data"), "a file where the update wants a folder").unwrap();
+        let zip = d.join("u.zip");
+        std::fs::write(&zip, zip_of(&[("other.exe", "x")])).unwrap();
+        assert!(install_files(&zip, &app, "filmcraft.exe").is_err());
+        std::fs::write(&zip, zip_of(&[("filmcraft.exe", "new"), ("data/x", "y")])).unwrap();
+        assert!(install_files(&zip, &app, "filmcraft.exe").is_err());
+        assert_eq!(read(&app.join("filmcraft.exe")), "old", "put back");
+        assert!(!app.join("filmcraft.exe.old").exists());
+        assert!(app.join("data").is_file());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_zip_that_does_not_match_its_hash_is_refused() {
+        let d = scratch("hash");
+        let zip = d.join("u.zip");
+        std::fs::write(&zip, b"abc").unwrap();
+        // SHA-256 of "abc"
+        let good = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+        assert!(verify(&zip, Some(good)).is_ok());
+        assert!(verify(&zip, Some(&"0".repeat(64))).is_err());
+        assert!(verify(&zip, None).is_ok());
+        let _ = std::fs::remove_dir_all(&d);
     }
 }

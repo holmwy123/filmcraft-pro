@@ -5365,10 +5365,13 @@ dependencies = [
 name = "filmcraft-selfupdate"
 version = "0.21.1"
 dependencies = [
+ "flate2",
  "rustls",
  "rustls-rustcrypto",
  "serde_json",
+ "sha2",
  "ureq 3.5.0",
+ "zip 9.8.1",
 ]
 
 [[package]]

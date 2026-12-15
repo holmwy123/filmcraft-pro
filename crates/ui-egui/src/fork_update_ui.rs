@@ -75,6 +75,10 @@ pub(crate) fn tick(app: &mut FilmcraftApp) {
     let st = &mut app.updates_rt.fork;
     if !st.started {
         st.started = true;
+        // the files the last update moved aside
+        if let Some(dir) = std::env::current_exe().ok().and_then(|e| e.parent().map(std::path::Path::to_path_buf)) {
+            filmcraft_selfupdate::clean_old(&dir);
+        }
         if auto {
             start_check(st, false);
         }
