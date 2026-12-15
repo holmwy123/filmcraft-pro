@@ -6,6 +6,8 @@
 > (SIL Open Font License 1.1); the font itself is not embedded. The nightly files below still show
 > the original drawing.
 
+> The letters are nudged 4 units right and 4 up from the box centre (translate in `filmcraft.svg` and `filmcraft-small.svg`), so at the taskbar sizes (24 and 32 px) their margins are even on every side and the heavy left stem does not pull the pair left.
+
 **Creature:** an owl with ear tufts, in a frontal head-and-shoulders portrait. It is the template the
 other Crafting App icons follow.
 
