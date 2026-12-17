@@ -144,6 +144,10 @@ pub(crate) fn show(app: &mut FilmcraftApp, ctx: &egui::Context) {
     let mut next: Option<Phase> = None;
     egui::Window::new(tl!("Updates")).open(&mut open).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
         ui.set_min_width(340.0);
+        // which build this is, so it is plain whether an update took
+        if let Some(n) = config().current_build {
+            ui.label(egui::RichText::new(format!("{} {n}", tl!("This is build"))).weak());
+        }
         match &st.phase {
             Phase::Idle | Phase::Checking(_) => {
                 ui.horizontal(|ui| {
