@@ -116,6 +116,13 @@ Ranked; detail and "done when" in [docs/roadmap.md](docs/roadmap.md) and [docs/g
 7. **UI fidelity:** Program monitor transform handles, Effect Controls, docking. 120–200 h.
 8. **Plugin hosting** (VST3 / AU, then OpenFX). Owner decision needed. 200–400 h.
 
+
+## Later ideas (Pro)
+
+Not scheduled; to try some day.
+
+- **Android, phone-on-a-monitor concept.** Build FilmCraft for Android (it is Rust on egui/wgpu, which both run there) and try it in Android's desktop mode (Samsung DeX or stock desktop windowing): phone plugged into a monitor, the desktop interface on the big screen with a mouse and keyboard, so no touch redesign is needed. Optionally the phone's own screen becomes a control pad (shortcut buttons, a jog wheel for scrubbing) driving the app through the automation interface. Work: an APK build and CI job, Android's file picker in place of the desktop dialogs, and Android's video decoder (MediaCodec) in place of the desktop hardware paths. Try PhotoCraft first; FilmCraft suits a tablet better than a phone.
+
 ## Progress log
 
 - **2026-10-25 (HLG → SDR):** iPhone HLG base-layer media converts the way phones and Apple's
