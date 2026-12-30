@@ -43,7 +43,7 @@ mod handles;
 mod ime;
 mod layer_identity;
 mod overlay;
-mod properties;
+pub(crate) mod properties;
 mod text_edit;
 
 pub use canvas::visible_layers;

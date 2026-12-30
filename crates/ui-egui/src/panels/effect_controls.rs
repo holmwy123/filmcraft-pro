@@ -560,8 +560,8 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
                 if fxresp.clicked() {
                     actions.push(("effects.toggleEnabled".into(), json!({"clip": clip.0, "index": idx})));
                 }
-                // (the reset button sits at the row's right end)
-                row_label(bui, pos2(r.min.x + 42.0, r.center().y), crate::i18n::t(def.name), r.max.x - 26.0 - (r.min.x + 42.0), Tokens::ui(12.0), t.text);
+                // (the reset button sits at the row's right end; Motion's align buttons after its name)
+                header_name(app, bui, r, clip, def.name, e.effect == "motion" && *kind == TrackKind::Video, &mut actions);
                 // reset button
                 let rr = Rect::from_center_size(pos2(r.max.x - 14.0, r.center().y), vec2(16.0, 16.0));
                 let rresp = bui.interact(rr, egui::Id::unique(("fxreset", clip.0, idx)), Sense::click()).on_hover_text(tl!("Reset Effect"));
@@ -716,6 +716,60 @@ fn motion_crop_rows(
     let Some(def) = ce.def() else { return };
     for pd in def.params.iter().filter(|pd| matches!(pd.id, "left" | "top" | "right" | "bottom")) {
         param_row(app, bui, body, clip, ci, ce, None, pd, mt, actions, lane, lx, it, keys);
+    }
+}
+
+/// An effect header's name, and for a video clip's Motion its align buttons after it.
+fn header_name(app: &mut FilmcraftApp, ui: &mut egui::Ui, r: Rect, clip: ClipId, name: &str, motion_align: bool, actions: &mut Vec<(String, Value)>) {
+    let t = app.tokens;
+    let name_end = if motion_align { (r.max.x - 74.0 - 109.0).max(r.min.x + 100.0) } else { r.max.x - 26.0 };
+    row_label(ui, pos2(r.min.x + 42.0, r.center().y), crate::i18n::t(name), name_end - (r.min.x + 42.0), Tokens::ui(12.0), t.text);
+    if motion_align {
+        motion_align_buttons(app, ui, r, clip, actions);
+    }
+}
+
+/// FilmCraft Pro: Motion's align buttons, in its header: they move the clip's Position so the part
+/// of the picture that shows (after its Crop) sits on the frame's left, centre or right, top, middle
+/// or bottom, like the align buttons of a graphic's layers. Graphics keep those in Essential Graphics.
+fn motion_align_buttons(app: &mut FilmcraftApp, ui: &mut egui::Ui, header: Rect, clip: ClipId, actions: &mut Vec<(String, Value)>) {
+    let t = app.tokens;
+    // right-aligned before the Crop and reset buttons, so the header's middle still selects Motion
+    const STEP: f32 = 17.0;
+    let right = header.max.x - 74.0;
+    let mut x = right - (6.0 * STEP - 1.0 + 4.0);
+    if x < header.min.x + 100.0 {
+        // too narrow for them beside the name
+        return;
+    }
+    for (i, (how, tip)) in [
+        ("left", tl!("Align Left")),
+        ("hcenter", tl!("Align Center Horizontally")),
+        ("right", tl!("Align Right")),
+        ("top", tl!("Align Top")),
+        ("vcenter", tl!("Align Center Vertically")),
+        ("bottom", tl!("Align Bottom")),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        // a gap between the horizontal and the vertical three
+        if i == 3 {
+            x += 4.0;
+        }
+        let br = Rect::from_min_size(pos2(x, header.center().y - 9.0), vec2(STEP - 1.0, 18.0));
+        x += STEP;
+        let resp = ui.put(br, egui::Button::new("").frame(false)).on_hover_text(tip);
+        if resp.hovered() {
+            ui.painter().rect_filled(br, 3.0, t.hover);
+        }
+        let col = if resp.hovered() { t.text } else { t.text_dim };
+        crate::panels::graphics::properties::align_glyph(ui.painter(), Rect::from_center_size(br.center(), vec2(14.0, 12.0)), how, col);
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tip));
+        app.auto.add_response(&format!("effectControls.motion.align.{how}"), &resp, tip);
+        if resp.clicked() {
+            actions.push((format!("graphics.alignFrame.{how}"), json!({"clip": clip.0})));
+        }
     }
 }
 

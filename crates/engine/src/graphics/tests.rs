@@ -761,6 +761,40 @@ fn align_to_frame_moves_selected_video_clips_by_position_only() {
     assert!((pos(&s).0.y - 200.0).abs() < 1e-6, "one undo step per alignment");
 }
 
+/// A cropped clip aligns by the part its Crop leaves showing: with its left half cropped away, a
+/// clip centred horizontally puts the middle of its right half in the middle of the frame; Crop's
+/// Zoom (which fills the picture again) or switching Crop off aligns the whole picture.
+#[test]
+fn a_cropped_clip_aligns_by_what_is_showing() {
+    let mut s = demo();
+    let q = s.active_sequence().unwrap();
+    let (fw, fh) = (q.settings.width as f64, q.settings.height as f64);
+    let it = q.video_tracks[0].items[0].clone();
+    let (sw, sh) = s.project.source_size(it.item).map(|(w, h)| (w as f64, h as f64)).unwrap();
+    let c = it.id.0;
+    s.execute("timeline.select", json!({"clips": [c]})).unwrap();
+    s.execute("effects.setParam", json!({"clip": c, "effect": "motion", "param": "scale", "value": 50.0})).unwrap();
+    s.execute("effects.apply", json!({"clips": [c], "effect": "crop"})).unwrap();
+    let crop = |s: &Session| s.active_sequence().unwrap().find_item(ClipId(c)).unwrap().1.effects.iter().position(|e| e.effect == "crop").unwrap();
+    let ci = crop(&s);
+    s.execute("effects.setParam", json!({"clip": c, "effect": ci, "param": "left", "value": 50.0})).unwrap();
+    s.execute("effects.setParam", json!({"clip": c, "effect": ci, "param": "top", "value": 20.0})).unwrap();
+    let pos = |s: &Session| s.active_sequence().unwrap().find_item(ClipId(c)).unwrap().1.effect("motion").unwrap().vec2_at("position", Tick::ZERO);
+    s.execute("graphics.alignFrame.hcenter", json!({})).unwrap();
+    s.execute("graphics.alignFrame.vcenter", json!({})).unwrap();
+    // at 50%, the showing part's middle sits sw/8 right of and sh/20 below the picture's middle
+    let p = pos(&s);
+    assert!((p.x - (fw / 2.0 - sw / 8.0)).abs() < 1e-6, "{p:?}");
+    assert!((p.y - (fh / 2.0 - sh * 0.1 / 2.0)).abs() < 1e-6, "{p:?}");
+    // left: the showing part starts at the picture's middle, the anchor, so Position.x lands at 0
+    s.execute("graphics.alignFrame.left", json!({})).unwrap();
+    assert!(pos(&s).x.abs() < 1e-6, "{:?}", pos(&s));
+    // Zoom fills the picture again: the whole picture aligns
+    s.execute("effects.setParam", json!({"clip": c, "effect": crop(&s), "param": "zoom", "value": true})).unwrap();
+    s.execute("graphics.alignFrame.hcenter", json!({})).unwrap();
+    assert!((pos(&s).x - fw / 2.0).abs() < 1e-6, "{:?}", pos(&s));
+}
+
 /// #1877: `graphics.set` with `time` only changes a keyframe of a property that is already
 /// animated; `keyframe: true` puts keyframes on the properties it lists, as `effects.setParam` does.
 mod set_with_keyframes {

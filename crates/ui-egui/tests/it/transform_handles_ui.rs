@@ -773,3 +773,26 @@ fn crop_handles_crop_the_side_they_are_dragged_in() {
     d.drag("program.crop.handle.0", 20.0, 20.0);
     assert!(d.num(clip, "crop", "left") > 1.0 && d.num(clip, "crop", "top") > 1.0);
 }
+
+/// FilmCraft Pro: Motion's align buttons centre a cropped clip by the part that shows, in one undo
+/// step per click.
+#[test]
+fn motion_align_centres_what_the_crop_leaves() {
+    let mut d = Driver::demo();
+    let (clip, _) = d.first_clip();
+    d.exec("effects.setParam", json!({"clip": clip, "effect": "motion", "param": "scale", "value": 50.0}));
+    d.exec("effects.apply", json!({"clips": [clip], "effect": "crop"}));
+    d.exec("effects.setParam", json!({"clip": clip, "effect": "crop", "param": "left", "value": 50.0}));
+    d.exec("timeline.select", json!({"clips": [clip]}));
+    d.frames(3);
+    let fw = f64::from(d.harness.state().session.active_sequence().unwrap().settings.width);
+    let undo = d.undo_len();
+    d.ok("ui.click", json!({"id": "effectControls.motion.align.hcenter"}));
+    d.frames(2);
+    let centred = d.point(clip, "motion", "position").0;
+    assert!(centred < fw / 2.0 - 1.0, "the showing right half is centred, so the picture sits left of centre: {centred}");
+    assert_eq!(d.undo_len(), undo + 1, "one undo step");
+    d.ok("ui.click", json!({"id": "effectControls.motion.align.left"}));
+    d.frames(2);
+    assert!(d.point(clip, "motion", "position").0 < centred, "left moves it further left");
+}

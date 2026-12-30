@@ -329,7 +329,7 @@ fn section_header(ui: &mut egui::Ui, app: &mut FilmcraftApp, name: &str, t: &Tok
 }
 
 /// A small code-drawn alignment glyph (original artwork: bars against an edge line).
-fn align_glyph(p: &egui::Painter, r: Rect, how: &str, c: Color32) {
+pub(crate) fn align_glyph(p: &egui::Painter, r: Rect, how: &str, c: Color32) {
     let s = Stroke::new(1.2, c);
     let (x0, x1, y0, y1) = (r.min.x + 2.0, r.max.x - 2.0, r.min.y + 2.0, r.max.y - 2.0);
     let (cx, cy) = ((x0 + x1) / 2.0, (y0 + y1) / 2.0);

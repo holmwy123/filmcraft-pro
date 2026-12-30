@@ -608,6 +608,24 @@ fn has_graphic_or_clip(s: &Session) -> std::result::Result<(), String> {
     if align_target_clips(s, &Value::Null).is_empty() { has_graphic(s).map_err(|_| "select a graphic or video clip".into()) } else { Ok(()) }
 }
 
+/// The part of a clip's `w`×`h` source picture that its Crop effects leave showing at `mt`, as
+/// `[left, top, right, bottom]` in source pixels. A Crop with Zoom on stretches what it keeps over
+/// the whole picture, so it leaves everything showing; a crop that would leave nothing is ignored.
+pub(crate) fn visible_source_rect(it: &filmcraft_project::TrackItem, mt: Tick, w: f64, h: f64) -> [f64; 4] {
+    let mut r = [0.0, 0.0, w, h];
+    for e in it.effects.iter().filter(|e| e.enabled && e.effect == "crop") {
+        if e.param("zoom").and_then(|p| p.value.as_bool()).unwrap_or(false) {
+            continue;
+        }
+        let pct = |id: &str| (e.f64_at(id, mt) / 100.0).clamp(0.0, 1.0);
+        let next = [r[0].max(pct("left") * w), r[1].max(pct("top") * h), r[2].min((1.0 - pct("right")) * w), r[3].min((1.0 - pct("bottom")) * h)];
+        if next[2] > next[0] && next[3] > next[1] {
+            r = next;
+        }
+    }
+    r
+}
+
 /// Align video clips to the frame (each, as a group, or to their union) by moving Motion ▸
 /// Position only, from the clip's scaled and rotated bounds at the playhead. Position gets a
 /// keyframe there only when it is already animated, as typing a value would.
@@ -623,8 +641,9 @@ fn align_clips(s: &mut Session, clips: &[ClipId], how: &str, mode: AlignTo) -> R
         let Some(motion) = it.effect("motion") else { continue };
         let mt = at(it);
         let m = filmcraft_render::motion_matrix(seq, it, src, s.project.source_par(it.item), mt);
-        let (w, h) = (src.0 as f64, src.1 as f64);
-        let corners = [(0.0, 0.0), (w, 0.0), (w, h), (0.0, h)].map(|(x, y)| m.apply(Vec2::new(x, y)));
+        // the part of the picture its Crop leaves showing: a cropped clip aligns by what is seen
+        let [x0, y0, x1, y1] = visible_source_rect(it, mt, src.0 as f64, src.1 as f64);
+        let corners = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)].map(|(x, y)| m.apply(Vec2::new(x, y)));
         let b = corners.iter().fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |b, p| [b[0].min(p.x), b[1].min(p.y), b[2].max(p.x), b[3].max(p.y)]);
         let pos = motion.vec2_at("position", mt);
         let pos = if pos.x.is_nan() { Vec2::new(frame[2] / 2.0, frame[3] / 2.0) } else { pos };
