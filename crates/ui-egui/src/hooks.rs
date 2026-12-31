@@ -5,6 +5,9 @@ pub trait AudioOut {
     /// Start output; `fill(buffer, channels)` is called on the audio thread with interleaved f32.
     fn start(&mut self, fill: Box<dyn FnMut(&mut [f32], usize) + Send>) -> Result<u32, String>;
     fn stop(&mut self);
+    /// Open the output ahead of the first Play, playing silence, so pressing Play never waits
+    /// for the device to open (slow on some systems). Optional; later `start`s reuse it.
+    fn warm(&mut self) {}
     /// Device sample rate.
     fn sample_rate(&self) -> u32;
     /// Device output channels (what `fill` will be called with).

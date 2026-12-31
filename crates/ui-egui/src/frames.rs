@@ -493,6 +493,9 @@ pub fn prefetch_depth(speed: f64) -> i64 {
 /// when the clock starts are dropped to keep to it.
 pub const PREROLL_FRAMES: i64 = 6;
 
+/// Priority of [`FrameServer::warm_start`]'s jobs: after anything a monitor shows.
+const WARM_PRIO: u32 = 1000;
+
 /// Seconds before a scrubbed-to frame whose frames a seek still decodes in full (see
 /// [`FrameServer::request`]); earlier non-reference pictures are skipped on the way.
 pub const SCRUB_KEEP_S: f64 = 2.0;
@@ -911,6 +914,32 @@ impl FrameServer {
             |k| k.target != target || (k.revision == rev && wanted(k, 0)),
             |k| k.target != target || (k.revision.saturating_add(PLAYING_REVISION_LAG) >= rev && k.revision <= rev && wanted(k, behind)),
         );
+    }
+
+    /// Paused on `key` (a frame at playback's size): get the frames playback starts with ready in
+    /// the background, so Play starts at once instead of waiting out the preroll (#snappy-play).
+    /// Asked behind everything on screen (lowest priority, as prefetch, so stopping or scrubbing
+    /// drops them); queued warm-up jobs for frames the playhead has left are dropped first, so
+    /// resting at one place after another never piles them up.
+    pub fn warm_start(&self, key: FrameKey, rate: filmcraft_time::FrameRate, scale: f32, project: &Arc<Project>, last: i64) {
+        let frames = key.frame..(key.frame + PREROLL_FRAMES).min(last + 1);
+        self.shared
+            .queue
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain(|j| !(j.prefetch && j.prio >= WARM_PRIO && j.key.target == key.target && !(j.key.size == key.size && frames.contains(&j.key.frame))));
+        for (i, f) in frames.clone().enumerate() {
+            self.request_job(FrameRequest {
+                key: FrameKey { frame: f, ..key },
+                time: rate.tick_of(f),
+                scale,
+                project,
+                priority: WARM_PRIO + i as u32,
+                prefetch: true,
+                catch_up: None,
+                view: 0,
+            });
+        }
     }
 
     /// Whether playback can start at `key`: the next [`PREROLL_FRAMES`] frames (up to `last`)

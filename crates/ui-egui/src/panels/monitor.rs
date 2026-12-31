@@ -129,6 +129,15 @@ fn draw_picture(app: &mut FilmcraftApp, ui: &mut egui::Ui, which: Which, mv: &cr
     if which == Which::Program {
         app.program_shown = on_screen;
     }
+    // Paused with the frame on screen: ready the frames Play starts with, at playback's size, so
+    // the space bar starts playback at once (the preroll otherwise waits for them).
+    if which == Which::Program && !playing && exact {
+        let pres = mv.effective_res(true);
+        let pscale = quantize_scale(pres.scale().min(screen_scale.max(1.0 / 32.0)));
+        let pdraft = crate::frames::draft_playback(true, pscale, app.session.prefs.playback.draft_decode);
+        let pkey = FrameKey { size: (pscale * 1000.0) as u32, draft: pdraft, ..key };
+        app.frames.warm_start(pkey, rate, pscale, &project, rate.frame_at(duration) - 1);
+    }
     if !playing && !exact {
         app.monitor_inexact = true;
     }

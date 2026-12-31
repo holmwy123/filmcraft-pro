@@ -152,7 +152,8 @@ impl Assistant {
                     self.lines.push(Line::Tool { detail: describe(&name, &args), name, ok: None, summary: String::new() })
                 }
                 FromWorker::Event(Event::ToolResult { name, ok, summary }) => {
-                    if let Some(Line::Tool { name: n, ok: slot @ None, summary: s, .. }) = self.lines.iter_mut().rev().find(|l| matches!(l, Line::Tool { ok: None, .. }))
+                    if let Some(Line::Tool { name: n, ok: slot @ None, summary: s, .. }) =
+                        self.lines.iter_mut().rev().find(|l| matches!(l, Line::Tool { ok: None, .. }))
                         && *n == name
                     {
                         *slot = Some(ok);

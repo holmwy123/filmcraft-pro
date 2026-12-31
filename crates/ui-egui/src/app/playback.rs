@@ -244,6 +244,16 @@ impl FilmcraftApp {
     /// Advance the Program playhead only while playing; owns preroll completion, audio-clock anchoring, output retry and the fallback to wall time when audio
     /// is lost or stalls.
     pub(crate) fn advance_playback(&mut self, ctx: &egui::Context) {
+        // Open the audio output once the window is up, before anyone presses Play: opening it is
+        // slow on some systems (0.5-1 s on WASAPI), and every Play after that reuses it.
+        if !self.playback.audio_warmed && ctx.cumulative_pass_nr() > 2 {
+            self.playback.audio_warmed = true;
+            if !self.transport_running()
+                && let Some(a) = self.audio.as_mut()
+            {
+                a.warm();
+            }
+        }
         if !self.playback.playing {
             self.playback.smooth_playhead = None;
             return;
