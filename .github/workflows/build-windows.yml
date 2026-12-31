@@ -73,6 +73,10 @@ jobs:
           OutputBaseFilename=filmcraft-build-${{ github.run_number }}-setup
           Compression=lzma2
           SolidCompression=yes
+          ; an update goes where the installed build is, with the same shortcuts, without asking again
+          DisableDirPage=auto
+          DisableProgramGroupPage=yes
+          CloseApplications=yes
           UninstallDisplayIcon={app}\filmcraft.exe
           [Files]
           Source: "dist\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion
@@ -83,6 +87,55 @@ jobs:
           Name: "desktopicon"; Description: "Create a desktop shortcut"
           [Run]
           Filename: "{app}\filmcraft.exe"; Description: "Start FilmCraft Pro"; Flags: nowait postinstall skipifsilent
+          [Code]
+          // An installed build turns the wizard into an update: it says so, and from which build.
+          var
+            Installed: String;
+          function InstalledBuild(): String;
+          var
+            Key: String;
+          begin
+            Result := '';
+            Key := 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{FilmCraft-Pro}_is1';
+            if not RegQueryStringValue(HKCU, Key, 'DisplayVersion', Result) then
+              RegQueryStringValue(HKLM, Key, 'DisplayVersion', Result);
+          end;
+          function Words(Build: String): String;
+          begin
+            Result := Build;
+            StringChangeEx(Result, 'build-', 'build ', True);
+          end;
+          procedure InitializeWizard();
+          begin
+            Installed := InstalledBuild();
+            if Installed <> '' then
+              WizardForm.Caption := 'Update FilmCraft Pro';
+          end;
+          procedure CurPageChanged(CurPageID: Integer);
+          begin
+            if Installed = '' then
+              exit;
+            if CurPageID = wpReady then
+            begin
+              WizardForm.PageNameLabel.Caption := 'Ready to update';
+              WizardForm.PageDescriptionLabel.Caption := 'FilmCraft Pro ' + Words(Installed) + ' is installed.';
+              if Installed = '{#SetupSetting("AppVersion")}' then
+                WizardForm.ReadyLabel.Caption := 'This build is already installed. Click Update to install it again; your settings and projects stay as they are.'
+              else
+                WizardForm.ReadyLabel.Caption := 'Setup will update FilmCraft Pro from ' + Words(Installed) + ' to ' + Words('{#SetupSetting("AppVersion")}') + '. Your settings and projects stay as they are. Click Update to continue.';
+              WizardForm.NextButton.Caption := 'Update';
+            end
+            else if CurPageID = wpInstalling then
+            begin
+              WizardForm.PageNameLabel.Caption := 'Updating';
+              WizardForm.PageDescriptionLabel.Caption := 'Please wait while Setup updates FilmCraft Pro.';
+            end
+            else if CurPageID = wpFinished then
+            begin
+              WizardForm.FinishedHeadingLabel.Caption := 'FilmCraft Pro is updated';
+              WizardForm.FinishedLabel.Caption := 'FilmCraft Pro is now ' + Words('{#SetupSetting("AppVersion")}') + '.';
+            end;
+          end;
           ISS
           sed -i 's/^          //' installer.iss
           "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" installer.iss
