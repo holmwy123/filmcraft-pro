@@ -339,8 +339,9 @@ fn gradient_rect(p: &egui::Painter, r: Rect, a: Color32, b: Color32) {
     p.add(egui::Shape::mesh(mesh));
 }
 
-/// A transition on the timeline. Video: a rounded bar with a light grey gradient and the name in
-/// dark text; selected, near white with a darker outline. Audio: a see-through dark box over the
+/// A transition on the timeline. Video: a rounded bar with a light grey gradient, the transition's
+/// picture (a dissolve's diagonal or a dip's fall and rise across it, else its icon) and the name
+/// in dark text; selected, near white with a darker outline. Audio: a see-through dark box over the
 /// waveform with two bowed fade curves crossing in the middle and no label.
 pub(super) fn draw_transition(p: &egui::Painter, r: Rect, trn: &filmcraft_project::Transition, selected: bool, t: &Tokens) {
     let cp = p.with_clip_rect(r.intersect(p.clip_rect()));
@@ -379,19 +380,33 @@ pub(super) fn draw_transition(p: &egui::Painter, r: Rect, trn: &filmcraft_projec
     let round = 3.0;
     if selected {
         cp.rect_filled(r, round, Color32::from_rgb(0xf2, 0xf2, 0xf2));
-        cp.rect_stroke(r, round, Stroke::new(1.0, Color32::from_rgb(0x8a, 0x8a, 0x8a)), StrokeKind::Inside);
     } else {
         // the gradient fills the bar's body; the rounded outline softens the corners
         let body = r.shrink2(vec2(round * 0.5, 0.0));
         gradient_rect(&cp, body, Color32::from_rgb(0xd6, 0xd6, 0xd6), Color32::from_rgb(0xa4, 0xa4, 0xa4));
-        cp.rect_stroke(r, round, Stroke::new(1.0, Color32::from_rgb(0x7c, 0x7c, 0x7c)), StrokeKind::Inside);
+    }
+    // FilmCraft Pro: the transition's picture, as its Effects panel icon shows it. A dissolve or a
+    // dip draws its fade across the whole block; the others put their icon before the name.
+    use crate::panels::transition_glyph as glyph;
+    let ink = Color32::from_rgb(0x3a, 0x3a, 0x3a);
+    let g = glyph::glyph_for(&trn.effect.effect, false);
+    let body = r.shrink2(vec2(1.0, 1.0));
+    let faded = glyph::fade_across(&cp, body, g, Stroke::new(1.0, ink), Color32::from_black_alpha(46));
+    let outline = if selected { Color32::from_rgb(0x8a, 0x8a, 0x8a) } else { Color32::from_rgb(0x7c, 0x7c, 0x7c) };
+    cp.rect_stroke(r, round, Stroke::new(1.0, outline), StrokeKind::Inside);
+    let mut text_x = r.min.x + 5.0;
+    if !faded && r.width() > 16.0 && r.height() >= 10.0 {
+        let side = (r.height() - 6.0).clamp(8.0, 14.0);
+        let icon = Rect::from_min_size(pos2(r.min.x + 4.0, r.center().y - side / 2.0), vec2(side, side));
+        glyph::icon(&cp, icon, g, Stroke::new(1.0, ink), Color32::from_black_alpha(60));
+        text_x = icon.max.x + 4.0;
     }
     if r.width() > 22.0 {
         let name = trn.effect.def().map(|d| d.name).unwrap_or(&trn.effect.effect);
         let fits = r.height() >= 13.0;
         if fits {
             let text_clip = cp.with_clip_rect(r.shrink2(vec2(2.0, 0.0)).intersect(p.clip_rect()));
-            text_clip.text(pos2(r.min.x + 5.0, r.center().y), Align2::LEFT_CENTER, name, Tokens::ui(10.5), Color32::from_rgb(0x1e, 0x1e, 0x1e));
+            text_clip.text(pos2(text_x, r.center().y), Align2::LEFT_CENTER, name, Tokens::ui(10.5), Color32::from_rgb(0x1e, 0x1e, 0x1e));
         }
     }
 }

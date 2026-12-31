@@ -60,6 +60,7 @@ pub mod timeline_volume;
 pub mod tools;
 pub mod transform_handles;
 pub mod transition_controls;
+pub(crate) mod transition_glyph;
 pub mod trim_monitor;
 pub mod tts;
 pub mod voiceover;

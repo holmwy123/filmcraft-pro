@@ -120,10 +120,13 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
                     let x = r.min.x + tree_x(if s.is_empty() { 1 } else { 2 }) + 30.0;
                     let icon_r = Rect::from_center_size(pos2(x - 12.0, r.center().y), vec2(13.0, 13.0));
                     let is_tr = matches!(d.kind, filmcraft_project::EffectKind::VideoTransition | filmcraft_project::EffectKind::AudioTransition);
-                    ui.painter().rect_stroke(icon_r, 2.0, egui::Stroke::new(1.0, t.text_dim), egui::StrokeKind::Inside);
                     if is_tr {
-                        ui.painter().line_segment([icon_r.left_bottom(), icon_r.right_top()], egui::Stroke::new(1.0, t.text_dim));
+                        // the transition's own picture: a dissolve's diagonal, a dip's fall and rise, a push's arrow…
+                        let audio = d.kind == filmcraft_project::EffectKind::AudioTransition;
+                        let glyph = crate::panels::transition_glyph::glyph_for(d.id, audio);
+                        crate::panels::transition_glyph::icon(ui.painter(), icon_r, glyph, egui::Stroke::new(1.0, t.text_dim), t.text_dim.gamma_multiply(0.45));
                     } else {
+                        ui.painter().rect_stroke(icon_r, 2.0, egui::Stroke::new(1.0, t.text_dim), egui::StrokeKind::Inside);
                         ui.painter().text(icon_r.center(), Align2::CENTER_CENTER, "fx", Tokens::ui(8.0), t.text_dim);
                     }
                     ui.painter().text(pos2(x, r.center().y), Align2::LEFT_CENTER, crate::i18n::t(d.name), Tokens::ui(12.0), t.text);
