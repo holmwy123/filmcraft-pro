@@ -65,6 +65,8 @@ roxmltree = "0.21"
 craft-exr = { version = "0.1.0", git = "https://github.com/storytold/craft-libs", rev = "69c746e9a8e2865d1664fe498b141790cf0da77b" }
 # DPX still reader, on the same commit as craft-media.
 craft-dpx = { version = "0.1.0", git = "https://github.com/storytold/craft-libs", rev = "69c746e9a8e2865d1664fe498b141790cf0da77b" }
+# SVG and SVGZ stills: the bounded usvg parse and the resvg draw (MPL-2.0 usvg/resvg are Apache-2.0 OR MIT).
+craft-svg = { version = "0.1.0", git = "https://github.com/storytold/craft-libs", rev = "69c746e9a8e2865d1664fe498b141790cf0da77b", default-features = false }
 # Shared YUV4MPEG2 parser and frame index.
 craft-jsonrpc = { version = "0.1.0", git = "https://github.com/storytold/craft-libs", rev = "69c746e9a8e2865d1664fe498b141790cf0da77b", features = ["async-lines"] }
 # Schema v19 remains pinned until FilmCraft implements the v20 mask fields.

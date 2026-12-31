@@ -341,7 +341,8 @@ impl<'a, 'i, 'r> Reader<'a, 'i, 'r> {
             shared::MediaRef::File { path } => path.rsplit(['.', '/', '\\']).next().unwrap_or("").to_ascii_lowercase(),
             shared::MediaRef::Generator(_) => String::new(),
         };
-        let still = matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "psd" | "tif" | "tiff" | "bmp" | "gif" | "webp" | "heic" | "ai" | "exr" | "dpx");
+        let still =
+            matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "psd" | "tif" | "tiff" | "bmp" | "gif" | "webp" | "heic" | "ai" | "exr" | "dpx" | "svg" | "svgz");
         let kind = match (&source, &video, audio_streams.is_empty()) {
             (shared::MediaRef::Generator(_), _, _) => shared::MediaKind::Synthetic,
             (_, _, _) if still => shared::MediaKind::Still,

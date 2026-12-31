@@ -20,6 +20,7 @@ pub mod dng;
 pub mod exr;
 pub mod hdr;
 pub mod psd;
+pub mod svg;
 mod ycbcr_tiff;
 
 /// Default still duration (Premiere's preference default is 5 seconds).
@@ -27,7 +28,8 @@ pub const DEFAULT_STILL_DURATION: Tick = Tick(5 * TICKS_PER_SECOND);
 
 /// Whether `b` (the contents of the file `name`) is a still image we decode.
 pub fn sniff(name: &str, b: &[u8]) -> bool {
-    crate::dpx::sniff(b)
+    svg::sniff(name, b)
+        || crate::dpx::sniff(b)
         || hdr::sniff(b)
         || psd::sniff(b)
         || crate::tga::sniff(name, b)
@@ -56,6 +58,9 @@ pub struct Raster {
 /// Decode a still image file (`name` picks Targa, which has no magic number; the content picks
 /// every other format).
 pub fn decode_raster(name: &str, bytes: &[u8]) -> Result<Raster> {
+    if svg::sniff(name, bytes) {
+        return svg::decode(name, bytes);
+    }
     if crate::dpx::sniff(bytes) {
         return crate::dpx::decode(name, bytes);
     }
@@ -213,7 +218,8 @@ pub fn probe_geometry_reader(name: &str, r: &dyn crate::ByteReader) -> Option<(u
 
     let mut prefix = vec![0u8; SNIFF_MAX as usize];
     r.read_at(0, &mut prefix).ok()?;
-    if hdr::sniff(&prefix) {
+    // HDR, and SVG (which has no size until it is drawn), are measured by decoding
+    if hdr::sniff(&prefix) || svg::sniff(name, &prefix) {
         return None;
     }
     if exr::sniff(&prefix)

@@ -24,10 +24,15 @@ craft-media = { workspace = true }
 craft-media-source = { workspace = true }
 filmcraft-dng = { workspace = true, features = ["serde"] }
 craft-dpx = { workspace = true }
+# SVG stills, with their text and embedded pictures (system fonts off the web build, below).
+craft-svg = { workspace = true, features = ["tree-render"] }
 rayon = { workspace = true }
 serde = { workspace = true }
 thiserror = { workspace = true }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "tiff", "bmp"] }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+craft-svg = { workspace = true, features = ["tree-render-system-fonts"] }
 
 [dev-dependencies]
 filmcraft-testkit = { workspace = true }
