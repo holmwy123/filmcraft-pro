@@ -40,6 +40,8 @@ macro_rules! tlf {
 
 #[cfg(not(target_arch = "wasm32"))]
 pub mod agents;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod assistant;
 pub mod automation;
 pub mod brand;
 pub mod calc;
@@ -281,6 +283,9 @@ pub struct FilmcraftApp {
     /// Agents in the open window through the ArtCraft Launcher's switch (set by the host).
     #[cfg(not(target_arch = "wasm32"))]
     pub agents: agents::Agents,
+    /// FilmCraft Pro: the Assistant panel's conversation and worker.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub assistant: assistant::Assistant,
     /// The workspace the dock area shows: `ui.dock` stays the saved source of truth, and this
     /// follows it (`dock_ui::sync_live`). One `Arc` across frames, so an idle pass reads no spec.
     pub(crate) dock_live: Arc<dock::Workspace>,

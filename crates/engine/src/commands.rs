@@ -280,6 +280,9 @@ fn refuse_agent_settings(cmd: &str, key: &str) -> Result<()> {
     if key == "integrations" || key.starts_with("integrations.") {
         return Err(bad(cmd, "the agent settings (`integrations`) are changed only in Settings ▸ AI Integrations, by the person using FilmCraft"));
     }
+    if key == "assistant" || key.starts_with("assistant.") {
+        return Err(bad(cmd, "the Assistant panel's settings (`assistant`) are changed only in that panel, by the person using FilmCraft"));
+    }
     Ok(())
 }
 /// A call that only reports, so it is not journaled although its command edits: `sequence.settings`
@@ -2165,8 +2168,8 @@ fn build() -> Vec<CommandSpec> {
                     n.reset_category(c).map_err(|e| bad("prefs.reset", e))?;
                     n
                 }
-                // Everything else back to its defaults; the agent settings stay the person's.
-                None => crate::autosave::Preferences { integrations: s.prefs.integrations.clone(), ..Default::default() },
+                // Everything else back to its defaults; the agent and assistant settings stay the person's.
+                None => crate::autosave::Preferences { integrations: s.prefs.integrations.clone(), assistant: s.prefs.assistant.clone(), ..Default::default() },
             };
             s.set_prefs(next).map_err(|e| EngineError::Other(format!("saving preferences: {e}")))?;
             Ok(s.prefs.to_value())

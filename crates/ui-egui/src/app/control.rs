@@ -21,6 +21,12 @@ impl FilmcraftApp {
         let mut incoming: Vec<ControlRequest> = rx.as_ref().map(|rx| rx.try_iter().collect()).unwrap_or_default();
         #[cfg(not(target_arch = "wasm32"))]
         incoming.extend(self.agents.sync(&self.session.prefs.integrations, ctx));
+        // the Assistant panel's tool calls, whether or not the panel is open
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.assistant.poll();
+            incoming.extend(self.assistant.take_requests());
+        }
         if incoming.is_empty() && self.deferred.is_empty() && self.ui_requests.is_empty() {
             self.control_rx = rx;
             return;

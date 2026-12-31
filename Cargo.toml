@@ -37,6 +37,7 @@ filmcraft-captions = { path = "crates/captions" }
 filmcraft-speech = { path = "crates/speech" }
 filmcraft-segment = { path = "crates/segment" }
 filmcraft-selfupdate = { path = "crates/selfupdate" }
+filmcraft-assistant = { path = "crates/assistant" }
 filmcraft-tts = { path = "crates/tts" }
 filmcraft-tts-text = { path = "crates/tts-text" }
 filmcraft-render = { path = "crates/render" }

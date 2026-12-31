@@ -1,0 +1,16 @@
+[package]
+name = "filmcraft-assistant"
+description = "The in-app AI assistant's model loop: local (OpenAI-style servers such as Ollama, LM Studio, llama.cpp) and cloud (Anthropic, OpenAI-style) providers calling the app's tools"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "platform-verifier", "json"] }
+rustls-rustcrypto = { version = "0.0.2-alpha" }

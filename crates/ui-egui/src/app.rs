@@ -69,6 +69,8 @@ impl FilmcraftApp {
             control_rx: None,
             #[cfg(not(target_arch = "wasm32"))]
             agents: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            assistant: Default::default(),
             control_notice: None,
             control_status: None,
             dock_live: Arc::new(dock::Workspace::new(dock::Layout::default())),

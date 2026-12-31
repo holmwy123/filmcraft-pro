@@ -39,6 +39,7 @@ const LAYERS: &[(&str, u8)] = &[
     ("isobmff", 0),
     ("matroska", 0),
     ("selfupdate", 0),
+    ("assistant", 0),
     ("cfb", 0),
     ("riff", 0),
     ("h264enc", 0),

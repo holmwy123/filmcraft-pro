@@ -76,7 +76,17 @@ toml = "1"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 filmcraft-selfupdate = { workspace = true }
+# The Assistant panel's model loop.
+filmcraft-assistant = { workspace = true }
 craft-update = { workspace = true }
 # Agents in the open window: the agent link (control server, token, connection file), the launcher's
 # switch and the Agents page of Settings (desktop only; the web build has no control server).
 craft-automation = { workspace = true, features = ["ui", "agents"] }
+
+# The Assistant panel's API keys, in the system's credential store.
+[target.'cfg(target_os = "windows")'.dependencies]
+keyring = { version = "3", default-features = false, features = ["windows-native"] }
+[target.'cfg(target_os = "macos")'.dependencies]
+keyring = { version = "3", default-features = false, features = ["apple-native"] }
+[target.'cfg(target_os = "linux")'.dependencies]
+keyring = { version = "3", default-features = false, features = ["linux-native"] }

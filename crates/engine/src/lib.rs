@@ -12,6 +12,7 @@
 
 pub mod aaf_omf;
 pub mod ai_masks;
+pub mod assistant_prefs;
 pub mod auto_projects;
 pub mod autosave;
 pub mod captions;
@@ -846,6 +847,18 @@ impl Session {
         if saved.is_err() {
             // Nothing else follows the agent settings, so only they go back.
             self.prefs.integrations = before;
+        }
+        saved
+    }
+
+    /// The Assistant panel's way to change its settings (agents cannot, see [`assistant_prefs`]).
+    pub fn set_assistant_prefs(&mut self, assistant: assistant_prefs::AssistantPrefs) -> std::io::Result<()> {
+        let before = self.prefs.assistant.clone();
+        let mut next = self.prefs.clone();
+        next.assistant = assistant;
+        let saved = self.set_prefs(next);
+        if saved.is_err() {
+            self.prefs.assistant = before;
         }
         saved
     }

@@ -206,6 +206,8 @@ pub struct Preferences {
     pub library: crate::library::LibraryPrefs,
     /// FilmCraft Pro: AI masks (model, GPU, when to free it).
     pub ai: crate::ai_masks::AiPrefs,
+    /// FilmCraft Pro: the Assistant panel (model, address, how careful it is).
+    pub assistant: crate::assistant_prefs::AssistantPrefs,
 }
 
 impl Default for Preferences {
@@ -237,6 +239,7 @@ impl Default for Preferences {
             auto_projects: Default::default(),
             library: Default::default(),
             ai: Default::default(),
+            assistant: Default::default(),
         }
     }
 }

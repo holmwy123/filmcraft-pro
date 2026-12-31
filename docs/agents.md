@@ -5,6 +5,32 @@ FilmCraft from an agent. Part 2 covers developing FilmCraft as an agent.
 
 # Part 1: driving FilmCraft
 
+## The Assistant panel (in the app)
+
+Window ▸ Assistant opens a chat with an AI model that operates FilmCraft for you. It uses the same
+tools as outside agents: find and run any command, inspect the project and sequence, take screenshots and use the UI. Its edits are undoable. Commands that save, export, close,
+move or delete files wait for your **Allow** in the panel; **Ask before every change** in its
+settings makes every change wait.
+
+Where the model runs is chosen at the top of the panel, and the panel says whether your messages,
+project details and screenshots leave the computer:
+
+| Choice | Address (default) | Key |
+|---|---|---|
+| On this computer: Ollama | `http://localhost:11434/v1` | none |
+| On this computer: LM Studio | `http://localhost:1234/v1` | none |
+| On this computer: other server (llama.cpp's `llama-server`, vLLM, …) | `http://localhost:8080/v1` | none |
+| Cloud: Claude (Anthropic) | `https://api.anthropic.com` | yours |
+| Cloud: OpenAI | `https://api.openai.com/v1` | yours |
+| Cloud: other service (OpenRouter, …) | set it in settings | yours |
+
+Local models must support tool calling (for example Qwen 3, Llama 3.1+, Mistral Small 3); turn
+on **Send screenshots** only for one that reads images. Keys come from `ANTHROPIC_API_KEY`,
+`OPENAI_API_KEY` or `OPENROUTER_API_KEY`, or from the key you save in the panel, which goes to
+the system's credential store (Windows Credential Manager, macOS Keychain, the Linux kernel
+keyring), never to a settings file. The other settings are kept in the preferences' `assistant` section, which `prefs.set` refuses; agents cannot
+change them.
+
 ## 1. MCP server
 
 `filmcraft-cli mcp` serves MCP on stdio. It has these modes:
